@@ -117,11 +117,11 @@ SELECT
     n.unlock_order,
     n.unlock_knowledge,
     n.minors_needed,
-    b.target_skill,
+    b.ctx_skill  AS target_skill,
     b.stat_name,
     b.value,
-    b.target_detail,
+    b.ctx_json   AS target_detail,
     n.description
 FROM astrology_node n
 JOIN constellation c ON c.constellation_id = n.constellation_id
-LEFT JOIN node_bonus b ON b.node_id = n.node_id;
+LEFT JOIN bonus b ON b.source_type = 'astro_node' AND b.source_id = n.node_id;

@@ -11,7 +11,6 @@ Usage (PowerShell, from the project folder, venv active):
 Database settings come from the .env file, using the same names as the
 OSRS tracker: TIDB_HOST, TIDB_PORT, TIDB_USER, TIDB_PASSWORD, TIDB_DATABASE
 """
-import os
 import re
 import sys
 import json
@@ -19,15 +18,12 @@ import datetime
 from collections import defaultdict
 from pathlib import Path
 
-import pymysql
-from dotenv import load_dotenv
-
-# Let this script import mechanics.py from the same folder
-sys.path.insert(0, str(Path(__file__).parent))
-import mechanics as m
-from mechanics import strip
-
+# Let this script import the shared 'planner' package from the project folder
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+from planner import mechanics as m          # noqa: E402
+from planner.mechanics import strip         # noqa: E402
+from planner.db import connect              # noqa: E402
 
 # Skill groups as they appear in the game's sidebar
 SKILL_GROUPS = {
@@ -104,48 +100,34 @@ def level_for_skill(reqs, skill):
     return max(levels) if levels else 1
 
 
+def bonus_rows(source_type, source_id, bonuses):
+    """Flatten one source's bonus block into rows for the bonus table.
+    The game groups bonuses as Global / Component / CombatEffect; we keep
+    Global and Component (CombatEffect is combat-only, for a later batch).
+
+    Each bonus says WHAT it changes (Stat: StatsType + Name) and WHERE
+    (LocalContext: which skill, and optionally which recipe/category/item).
+    'All skills' bonuses use a StatGroup instead of a Stat."""
+    rows = []
+    for scope in ("Global", "Component"):
+        for b in (bonuses or {}).get(scope, []) or []:
+            stat = b.get("Stat") or {}
+            if isinstance(stat, str):
+                stat = {"Name": stat}
+            ctx = dict(b.get("LocalContext") or {})
+            component = ctx.pop("Component", None) or {}
+            # Keep only the narrower targets that are actually set
+            narrow = {k: strip(v) if isinstance(v, str) else v for k, v in ctx.items() if v is not None}
+            rows.append((source_type, source_id, scope, strip(stat.get("StatsType")), stat.get("Name"),
+                         b.get("StatGroup"), b.get("Value") or 0, strip(component.get("Entity")),
+                         json.dumps(narrow) if narrow else None,
+                         json.dumps(b["Condition"]) if b.get("Condition") else None))
+    return rows
+
+
 # ---------------------------------------------------------------------
 # Database
 # ---------------------------------------------------------------------
-
-def env(*names, default=None, required=True):
-    """Return the first of these environment variables that is set.
-    Uses the same TIDB_ names as the OSRS tracker, so its .env can be
-    copied across. The older DB_ names still work as a fallback."""
-    for name in names:
-        if os.environ.get(name):
-            return os.environ[name]
-    if default is not None or not required:
-        return default
-    sys.exit(f"Missing setting in .env: {names[0]}")
-
-
-def connect():
-    load_dotenv(PROJECT_ROOT / ".env")
-    host = env("TIDB_HOST", "DB_HOST", default="localhost")
-
-    # TiDB Cloud only accepts encrypted (SSL/TLS) connections.
-    # Use the CA file from .env if given, otherwise certifi's bundle,
-    # which works on any Windows PC without hunting for a cert file.
-    ca = env("TIDB_SSL_CA", "TIDB_CA_PATH", "DB_SSL_CA", required=False)
-    if ca:
-        ssl = {"ca": ca}
-    elif "tidbcloud.com" in host:
-        import certifi
-        ssl = {"ca": certifi.where()}
-    else:
-        ssl = None  # local MySQL/MariaDB for testing
-
-    return pymysql.connect(
-        host=host,
-        port=int(env("TIDB_PORT", "DB_PORT", default="4000")),
-        user=env("TIDB_USER", "DB_USER"),
-        password=env("TIDB_PASSWORD", "DB_PASSWORD"),
-        database=env("TIDB_DATABASE", "TIDB_DB", "TIDB_DB_NAME", "DB_NAME"),
-        ssl=ssl,
-        autocommit=False,
-    )
-
 
 def run_sql_file(cur, path: Path):
     """Run every statement in a .sql file. Splits on ';' at line ends,
@@ -219,7 +201,7 @@ def main(extract_path: str):
                 strip(r.get("Category") or r.get("Location")), level,
                 rates["xp"], interval, rates["cycle_ms"], rates["gp"],
                 rates["success_model"], rates["difficulty"], rates["successes_per_cycle"],
-                rates["note"], r.get("Icon") or r.get("Media"),
+                rates["note"], r.get("Icon") or r.get("Media"), json.dumps(r),
             ))
             # Merge duplicates (same item listed twice) by summing
             merged_in = defaultdict(float)
@@ -287,21 +269,59 @@ def main(extract_path: str):
             node = nodes_by_id[strip(nid)]
             nodes.append((node["Id"], c["Id"], "Major", node["DisplayName"], i, None, i * per_major, node.get("Description")))
 
+    # ---- Bonuses from every source (batch 2) ------------------------
+    bonuses = []
     loaded_nodes = {row[0] for row in nodes}
     for node in objects["AstrologyNode"]:
-        if node["Id"] not in loaded_nodes:
-            continue
-        for scope in ("Global", "Component", "CombatEffect"):
-            for b in (node.get("Bonuses") or {}).get(scope, []):
-                stat = b.get("Stat") or {}
-                if isinstance(stat, str):
-                    stat = {"Name": stat}
-                ctx = b.get("LocalContext") or {}
-                comp = ctx.get("Component") or {}
-                # The narrower target, if any: a category, recipe or item
-                detail = next((strip(v) for k, v in ctx.items() if k != "Component" and isinstance(v, str)), None)
-                bonuses.append((node["Id"], scope, strip(stat.get("StatsType")), stat.get("Name"),
-                                b.get("Value"), strip(comp.get("Entity")), detail, json.dumps(b)))
+        if node["Id"] in loaded_nodes:
+            bonuses += bonus_rows("astro_node", node["Id"], node.get("Bonuses"))
+    for c in objects["AstrologyConstellation"]:
+        # Extra bonus for EACH minor node unlocked in this constellation
+        bonuses += bonus_rows("astro_minor", c["Id"], c.get("PerMinorNodeBonuses"))
+    for p in objects["ShopPurchase"]:
+        bonuses += bonus_rows("shop", p["Id"], (p.get("Provides") or {}).get("Bonuses"))
+    for p in objects["Pet"]:
+        bonuses += bonus_rows("pet", p["Id"], p.get("Bonuses"))
+    for g in objects["MasteryGuildBonus"]:
+        bonuses += bonus_rows("guild", g["Id"], (g.get("Rewards") or {}).get("Bonuses"))
+    for it in objects["Item"]:
+        caps = it.get("Capabilities") or {}
+        for cap_name, source in (("MelvorBase:Toolbelt", "toolbelt"), ("MelvorBase:Equipment", "equipment")):
+            cap = caps.get(cap_name)
+            if isinstance(cap, dict):
+                bonuses += bonus_rows(source, it["Id"], cap.get("Bonuses"))
+
+    # ---- Mastery Guild -----------------------------------------------
+    category_points = {c["Id"]: c["BasePoints"] for c in objects["MasteryGuildCategory"]}
+    tasks_by_id = {t["Id"]: t for t in objects["MasteryGuildTask"]}
+    ranks_by_id = {r["Id"]: r for r in objects["MasteryGuildRank"]}
+    guild_bonus_by_id = {g["Id"]: g for g in objects["MasteryGuildBonus"]}
+    guild_tasks, guild_ranks, guild_bonuses = [], [], []
+    for entity, cfg in config.items():
+        skill = strip(entity)
+        for ref in cfg.get("MasteryGuildTasks") or []:
+            t = tasks_by_id.get(strip(ref["Id"]))
+            if not t:
+                continue
+            if t.get("Goal"):
+                kind, check = "goal", t["Goal"]
+            elif t.get("ConditionGoal"):
+                kind, check = "condition", t["ConditionGoal"]
+            else:
+                kind, check = "trigger", t.get("TriggerGoal") or {}
+            guild_tasks.append((t["Id"], skill, strip(t["Category"]), category_points.get(strip(t["Category"]), 0),
+                                kind, strip(check.get("Type")), json.dumps(check.get("Data"))))
+        ranks = [ranks_by_id[strip(x["Id"])] for x in cfg.get("MasteryGuildRanks") or [] if strip(x["Id"]) in ranks_by_id]
+        for order, rk in enumerate(sorted(ranks, key=lambda r: r["PointPercentRequired"])):
+            guild_ranks.append((rk["Id"], skill, order, rk["DisplayName"], rk["PointPercentRequired"]))
+        for ref in cfg.get("MasteryGuildBonuses") or []:
+            g = guild_bonus_by_id.get(strip(ref["Id"]))
+            if not g:
+                continue
+            rank = next((strip(q["Data"]["Rank"]) for q in g.get("Requirements") or []
+                         if strip(q["Type"]) == "MasteryGuildRank"), None)
+            if rank:
+                guild_bonuses.append((g["Id"], skill, rank, g["DisplayName"]))
 
     # ---- Skills ------------------------------------------------------
     skills = [(s, s, group, s in m.SUPPORTED_SKILLS) for group, names in SKILL_GROUPS.items() for s in names]
@@ -319,7 +339,7 @@ def main(extract_path: str):
             run_sql_file(cur, PROJECT_ROOT / "sql" / "schema.sql")
             bulk(cur, "INSERT INTO skill VALUES (%s,%s,%s,%s)", skills)
             bulk(cur, "INSERT INTO item VALUES (%s,%s,%s,%s,%s)", list(items.values()))
-            bulk(cur, "INSERT INTO action VALUES (" + ",".join(["%s"] * 16) + ")", actions)
+            bulk(cur, "INSERT INTO action VALUES (" + ",".join(["%s"] * 17) + ")", actions)
             bulk(cur, "INSERT INTO action_input VALUES (%s,%s,%s)", inputs)
             bulk(cur, "INSERT INTO action_output VALUES (%s,%s,%s,%s,%s)", outputs)
             bulk(cur, "INSERT INTO requirement (owner_type, owner_id, req_type, target_id, level, amount, is_or, is_secondary)"
@@ -332,8 +352,11 @@ def main(extract_path: str):
             bulk(cur, "INSERT INTO quest_reward VALUES (%s,%s,%s,%s)", rewards)
             bulk(cur, "INSERT INTO constellation VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", constellations)
             bulk(cur, "INSERT INTO astrology_node VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", nodes)
-            bulk(cur, "INSERT INTO node_bonus (node_id, scope, stat_type, stat_name, value, target_skill, target_detail, raw_json)"
-                      " VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", bonuses)
+            bulk(cur, "INSERT INTO bonus (source_type, source_id, scope, stats_type, stat_name, stat_group, value,"
+                      " ctx_skill, ctx_json, condition_json) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", bonuses)
+            bulk(cur, "INSERT INTO guild_task VALUES (%s,%s,%s,%s,%s,%s,%s)", guild_tasks)
+            bulk(cur, "INSERT INTO guild_rank VALUES (%s,%s,%s,%s,%s)", guild_ranks)
+            bulk(cur, "INSERT INTO guild_bonus VALUES (%s,%s,%s,%s)", guild_bonuses)
 
             # Patch history: replace this version's snapshot, keep older ones
             cur.execute("DELETE FROM action_history WHERE version = %s", (version,))
@@ -353,7 +376,7 @@ def main(extract_path: str):
 
     print(f"Loaded {len(items)} items, {len(actions)} actions, {len(shop)} shop purchases, "
           f"{len(quests)} quests, {len(constellations)} constellations, {len(nodes)} nodes, "
-          f"{len(bonuses)} node bonuses, {len(reqs)} requirements.")
+          f"{len(bonuses)} bonuses, {len(guild_tasks)} guild tasks, {len(reqs)} requirements.")
     if skipped:
         print(f"Skipped {len(skipped)} recipes with no skill: {', '.join(skipped[:10])}")
 

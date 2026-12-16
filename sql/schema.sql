@@ -24,6 +24,10 @@
 -- Running this file again starts fresh. Child tables first so foreign
 -- keys don't block the drops.
 DROP TABLE IF EXISTS node_bonus;
+DROP TABLE IF EXISTS bonus;
+DROP TABLE IF EXISTS guild_bonus;
+DROP TABLE IF EXISTS guild_rank;
+DROP TABLE IF EXISTS guild_task;
 DROP TABLE IF EXISTS astrology_node;
 DROP TABLE IF EXISTS constellation;
 DROP TABLE IF EXISTS quest_reward;
@@ -99,6 +103,9 @@ CREATE TABLE action (
     successes_per_cycle INT       NOT NULL DEFAULT 1,     -- Thieving: stages needed for the XP
     mechanic_note    VARCHAR(255) NULL,                   -- plain-English reminder of how the maths works
     icon_path        VARCHAR(255) NULL,
+    -- The recipe exactly as the game data has it. The bonus engine re-runs
+    -- the maths in mechanics.py on this with YOUR bonuses applied.
+    raw_json         JSON         NOT NULL,
     INDEX idx_action_skill (skill_id, level_req),
     FOREIGN KEY (skill_id) REFERENCES skill(skill_id)
 );
@@ -226,19 +233,57 @@ CREATE TABLE astrology_node (
     FOREIGN KEY (constellation_id) REFERENCES constellation(constellation_id)
 );
 
-CREATE TABLE node_bonus (
-    bonus_id      INT AUTO_INCREMENT PRIMARY KEY,
-    node_id       VARCHAR(60)  NOT NULL,
-    scope         ENUM('Global','Component','CombatEffect') NOT NULL,
-    stat_type     VARCHAR(80)  NULL,    -- e.g. 'Experience', 'WoodcuttingAction'
-    stat_name     VARCHAR(80)  NULL,    -- e.g. 'PercentXPGained'
-    value         DECIMAL(14,6) NULL,   -- 0.02 = +2%
-    target_skill  VARCHAR(40)  NULL,    -- which skill it applies to, if any
-    target_detail VARCHAR(120) NULL,    -- narrower target (category/recipe/item)
-    raw_json      JSON         NULL,    -- full original, for anything we don't decode yet
-    INDEX idx_bonus_node (node_id),
-    INDEX idx_bonus_skill (target_skill),
-    FOREIGN KEY (node_id) REFERENCES astrology_node(node_id)
+-- ---------------------------------------------------------------------
+-- Bonuses from EVERY source (batch 2). One row per bonus line.
+--   source_type: astro_node, astro_minor (per minor node unlocked),
+--                shop, pet, guild, toolbelt, equipment
+--   ctx_skill:   the skill it applies to (NULL = every skill)
+--   ctx_json:    narrower target, e.g. {"Recipe": "NormalTree"}
+--   condition_json: only active in some situation (not applied yet)
+-- ---------------------------------------------------------------------
+CREATE TABLE bonus (
+    bonus_id       INT AUTO_INCREMENT PRIMARY KEY,
+    source_type    VARCHAR(20)  NOT NULL,
+    source_id      VARCHAR(80)  NOT NULL,
+    scope          VARCHAR(20)  NOT NULL,     -- Global / Component
+    stats_type     VARCHAR(60)  NULL,         -- e.g. Experience, WoodcuttingAction
+    stat_name      VARCHAR(80)  NULL,         -- e.g. PercentXPGained
+    stat_group     VARCHAR(80)  NULL,         -- for "all skills" bonuses
+    value          DECIMAL(16,6) NOT NULL,
+    ctx_skill      VARCHAR(40)  NULL,
+    ctx_json       JSON         NULL,
+    condition_json JSON         NULL,
+    INDEX idx_bonus_source (source_type, source_id),
+    INDEX idx_bonus_skill (ctx_skill, stat_name)
+);
+
+-- ---------------------------------------------------------------------
+-- Mastery Guild: tasks give points, points give ranks, ranks give bonuses
+-- ---------------------------------------------------------------------
+CREATE TABLE guild_task (
+    task_id    VARCHAR(80) NOT NULL PRIMARY KEY,
+    skill_id   VARCHAR(40) NOT NULL,
+    category   VARCHAR(40) NOT NULL,      -- Novice, Easy, ...
+    points     INT         NOT NULL,      -- points for completing it
+    kind       VARCHAR(10) NOT NULL,      -- goal / condition / trigger
+    check_type VARCHAR(80) NULL,          -- e.g. Level, ItemStatistic
+    check_json JSON        NULL,          -- what the condition needs
+    INDEX idx_task_skill (skill_id)
+);
+
+CREATE TABLE guild_rank (
+    rank_id      VARCHAR(60) NOT NULL PRIMARY KEY,
+    skill_id     VARCHAR(40) NOT NULL,
+    rank_order   INT         NOT NULL,
+    name         VARCHAR(80) NOT NULL,
+    pct_required DECIMAL(6,4) NOT NULL    -- share of all task points needed
+);
+
+CREATE TABLE guild_bonus (
+    guild_bonus_id VARCHAR(60) NOT NULL PRIMARY KEY,  -- matches bonus.source_id
+    skill_id       VARCHAR(40) NOT NULL,
+    rank_id        VARCHAR(60) NOT NULL,              -- rank needed
+    name           VARCHAR(80) NOT NULL
 );
 
 -- ---------------------------------------------------------------------
