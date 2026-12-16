@@ -1,0 +1,16 @@
+# Secrets
+.env
+.streamlit/secrets.toml
+
+# Game files: NEVER commit anything extracted from the game, or save files
+MelvorExtract/
+*.sav
+*.bak
+*.pck
+Data/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+placeholder_preview.html
