@@ -314,9 +314,21 @@ def xp_to_level(xp: float) -> int:
 # ---------------------------------------------------------------------
 
 def read_save(path: str) -> dict:
-    """Read a .sav and return everything the calculator needs."""
+    """Read a .sav file from disk."""
+    return read_save_bytes(open(path, "rb").read())
+
+
+def read_save_text(text: str) -> dict:
+    """Read the save STRING the game lets you copy (Settings > export).
+    It's the same file, just written out as base64 text."""
+    import base64
+    return read_save_bytes(base64.b64decode("".join(text.split())))
+
+
+def read_save_bytes(raw: bytes) -> dict:
+    """Read a save from raw file bytes (what the website gets from an upload)."""
     safe.errors = []
-    data = decompress(open(path, "rb").read())
+    data = decompress(raw)
 
     # Module list: 4-byte count sits right before the first module name
     root = Reader(data, data.index(b"\x1aMelvorBase:OfflineProgress") - 4, len(data) - 69)

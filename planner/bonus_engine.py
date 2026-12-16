@@ -110,7 +110,7 @@ def guild_rank(gd, profile, skill):
 # 2. Every bonus you have
 # ---------------------------------------------------------------------
 
-def active_bonuses(gd, profile, rank_overrides=None):
+def active_bonuses(gd, profile, rank_overrides=None):  # noqa: C901 - one section per source
     """Return [(bonus row, multiplier, 'where it came from')].
     rank_overrides lets the website user fix a guild rank we got wrong:
     {skill: rank_id}."""
@@ -183,6 +183,18 @@ def _primary_item(action):
     return None
 
 
+# Bonus types that target one random drop (e.g. +chance of Bird Nests per hit).
+# When these name an Item, it's the DROP they mean, not the action's main product.
+ITEM_SCOPED = {"FlatOnHitItemChance", "PercentOnHitItemChance", "FlatOnHitItemQuantity",
+               "FlatOnCutItemChance", "PercentOnCutItemChance", "FlatOnCutItemQuantity"}
+
+
+def _random_items(action):
+    raw = action["raw"]
+    return {strip(p["Item"]) for key in ("RandomProductsPerHit", "RandomProductsPerCut")
+            for p in raw.get(key, []) or []}
+
+
 def _matches(bonus, action):
     """Does this bonus's target (LocalContext) cover this action?
     Every narrower target that's set must match, the same way the game's
@@ -200,6 +212,10 @@ def _matches(bonus, action):
         elif key == "RecipeType":
             have = strip(raw.get("RecipeType"))
         elif key == "Item":
+            if bonus["stat_name"] in ITEM_SCOPED:
+                if want in _random_items(action):
+                    continue
+                return False
             have = _primary_item(action)
         else:
             return False     # e.g. a farming plot or hunting location: not modelled yet
@@ -235,7 +251,11 @@ def mods_for_action(action, active):
             if targets_this_skill:
                 skipped.append((stat, label, "bonus type not in the maths yet"))
             continue
-        mods[stat] += b["value"] * mult
+        key = stat
+        if stat in ITEM_SCOPED and "Item" in b["ctx_json"]:
+            # Stored per drop, e.g. 'FlatOnHitItemChance@BirdNest'; mechanics.py reads it
+            key = f"{stat}@{b['ctx_json']['Item']}"
+        mods[key] += b["value"] * mult
         used.append((stat, b["value"] * mult, label))
     return mods, used, skipped
 
@@ -252,15 +272,27 @@ def _value(gd, rates):
     return made - used + rates["gp"]
 
 
-def personal_rates(gd, profile, rank_overrides=None, only_skill=None):
-    """One row per action: base and YOUR XP/hr and GP/hr, plus what changed it."""
-    active = active_bonuses(gd, profile, rank_overrides)
+def limited_items(gd):
+    """Items no skill can make (boss drops, quest items...). Recipes that need
+    them look great on paper but can't be repeated for an hour."""
+    made = set()
+    for a in gd.actions:
+        handler = m.HANDLERS[a["source_type"]][1]
+        made.update(i for i, *_ in handler(a["raw"])["outputs"])
+    return {i for i in gd.items if i not in made}
+
+
+def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limited=None):
+    """One row per action: base and YOUR rates, plus what changed them.
+    profile=None gives plain base rates (for visitors without a save)."""
+    active = active_bonuses(gd, profile, rank_overrides) if profile else []
+    limited = limited if limited is not None else set()
     rows = []
     for a in gd.actions:
         if only_skill and a["skill_id"] != only_skill:
             continue
         handler = m.HANDLERS[a["source_type"]][1]
-        level = profile["skills"].get(a["skill_id"], {}).get("level", 1)
+        level = profile["skills"].get(a["skill_id"], {}).get("level", 1) if profile else None
         base = handler(a["raw"])
         mods, used, skipped = mods_for_action(a, active)
         mine = handler(a["raw"], mods, level)
@@ -268,15 +300,107 @@ def personal_rates(gd, profile, rank_overrides=None, only_skill=None):
             continue
         per_hr = 3_600_000 / mine["cycle_ms"]
         base_per_hr = 3_600_000 / base["cycle_ms"]
+        gp_cycle = _value(gd, mine)
         rows.append({
             "action_id": a["action_id"], "skill": a["skill_id"], "name": a["name"],
-            "level_req": a["level_req"], "can_do": level >= a["level_req"],
+            "game_id": a["game_id"], "category": a["category"], "icon_path": a["icon_path"],
+            "level_req": a["level_req"], "can_do": level is None or level >= a["level_req"],
             "base_xp_hr": round(base["xp"] * base_per_hr),
             "xp_hr": round(mine["xp"] * per_hr),
             "base_gp_hr": round(_value(gd, base) * base_per_hr),
-            "gp_hr": round(_value(gd, mine) * per_hr),
+            "gp_hr": round(gp_cycle * per_hr),
+            # XP for each GP you burn (only when the action costs money)
+            "xp_per_gp": round(mine["xp"] / -gp_cycle, 3) if gp_cycle < 0 else None,
+            "has_limited_input": any(i in limited for i, _ in mine["inputs"]),
             "success_chance": mine["success_chance"],
+            "cycle_ms": mine["cycle_ms"], "xp_per_cycle": mine["xp"],
+            "inputs": mine["inputs"], "outputs": mine["outputs"], "coins_per_cycle": mine["gp"],
             "extra": mine["extra"], "note": mine["note"],
             "bonuses_used": used, "bonuses_skipped": skipped,
         })
     return rows
+
+
+# ---------------------------------------------------------------------
+# 5. Astrology node advisor
+# ---------------------------------------------------------------------
+
+def _best(rows, key):
+    """Best value of `key` among actions you can repeat right now."""
+    vals = [r[key] for r in rows if r["can_do"] and not r["has_limited_input"]]
+    return max(vals) if vals else 0
+
+
+def node_options(gd, profile, rank_overrides=None, limited=None):
+    """Every Astrology node you could unlock next, and what it would do for you.
+
+    How unlocking works (Entities/Astrology/ActiveAstrologyConstellation.cs):
+      - Minor nodes unlock by COUNT: your Nth minor node needs the Nth
+        knowledge threshold, and you choose which node it is.
+      - Major nodes: one per 4 minor nodes unlocked, again your choice.
+    For each choice we re-run your rates with that node added and compare the
+    best XP/hr and GP/hr in the skill it boosts."""
+    import copy
+    limited = limited if limited is not None else set()
+    astro_level = profile["skills"].get("Astrology", {}).get("level", 1)
+    by_node = defaultdict(list)
+    for b in gd.bonuses:
+        if b["source_type"] == "astro_node":
+            by_node[b["source_id"]].append(b)
+
+    # Knowledge per hour for each constellation at your current rates
+    astro_rows = {r["game_id"]: r for r in personal_rates(gd, profile, rank_overrides, "Astrology", limited)}
+    before_cache = {}
+
+    def best_for(skill, prof):
+        rows = personal_rates(gd, prof, rank_overrides, skill, limited)
+        return _best(rows, "xp_hr"), _best(rows, "gp_hr")
+
+    out = []
+    for cid, c in gd.constellations.items():
+        if c["astro_level_req"] > astro_level:
+            continue
+        state = profile["astrology"].get(cid, {"knowledge": 0, "minor_nodes": [], "major_nodes": []})
+        nodes = [n for n in gd.nodes.values() if n["constellation_id"] == cid]
+        minors_have, majors_have = len(state["minor_nodes"]), len(state["major_nodes"])
+
+        # Knowledge needed for the next minor unlock (the (n+1)th threshold)
+        thresholds = {n["unlock_order"]: n["unlock_knowledge"] for n in nodes if n["node_type"] == "Minor"}
+        next_need = thresholds.get(minors_have + 1)
+        kph = (astro_rows.get(cid) or {}).get("extra", {}).get("knowledge_per_hr", 0)
+
+        candidates = []
+        if next_need is not None:
+            left = max(0.0, next_need - state["knowledge"])
+            candidates += [(n, "Minor", left) for n in nodes
+                           if n["node_type"] == "Minor" and n["node_id"] not in state["minor_nodes"]]
+        if majors_have < 4 and minors_have >= 4 * (majors_have + 1):
+            candidates += [(n, "Major", 0.0) for n in nodes
+                           if n["node_type"] == "Major" and n["node_id"] not in state["major_nodes"]]
+
+        for node, kind, knowledge_left in candidates:
+            bonuses = by_node.get(node["node_id"], [])
+            skills = sorted({b["ctx_skill"] for b in bonuses if b["ctx_skill"]})
+            measured = [s for s in skills if gd.skills.get(s, {}).get("rates_supported")]
+            trial = copy.deepcopy(profile)
+            t_state = trial["astrology"].setdefault(cid, {"knowledge": 0, "minor_nodes": [], "major_nodes": []})
+            t_state["minor_nodes" if kind == "Minor" else "major_nodes"].append(node["node_id"])
+
+            xp_gain = gp_gain = None
+            for s in measured:
+                if s not in before_cache:
+                    before_cache[s] = best_for(s, profile)
+                bx, bg = before_cache[s]
+                ax, ag = best_for(s, trial)
+                xp_gain = max(xp_gain or 0, (ax / bx - 1) if bx else 0)
+                gp_gain = max(gp_gain or 0, (ag / bg - 1) if bg > 0 else 0)
+            out.append({
+                "constellation": cid, "node": node["node_id"], "type": kind,
+                "skills": ", ".join(skills) or "-",
+                "bonus": "; ".join(f"{b['stat_name'] or b['stat_group']} {b['value']:+g}" for b in bonuses) or node["description"] or "-",
+                "best_xp_gain": xp_gain, "best_gp_gain": gp_gain,
+                "measured": bool(measured),
+                "knowledge_left": knowledge_left,
+                "hours": (knowledge_left / kph) if kph and knowledge_left else 0.0,
+            })
+    return out

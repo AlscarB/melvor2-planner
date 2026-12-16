@@ -1,0 +1,97 @@
+"""
+Action detail - everything about one action: your rates, what goes in and
+comes out per hour, and every bonus that changed it (or didn't).
+"""
+import pandas as pd
+import streamlit as st
+
+from common import setup_page, sidebar_status, pretty_stat, rates, icon, item_name, gp, need_save_note
+
+setup_page("Action detail", "🔎")
+st.title("Action detail")
+need_save_note()
+
+all_rates = rates()
+by_id = {r["action_id"]: r for r in all_rates}
+skills = sorted({r["skill"] for r in all_rates})
+
+# ---- Pick an action (pre-filled when coming from Skill rates) ------------
+current = by_id.get(st.session_state.get("detail_action")) or all_rates[0]
+c1, c2 = st.columns(2)
+skill = c1.selectbox("Skill", skills, index=skills.index(current["skill"]))
+options = sorted([r for r in all_rates if r["skill"] == skill], key=lambda r: (r["level_req"], r["name"]))
+names = [f"{r['name']} (lvl {r['level_req']})" for r in options]
+idx = next((i for i, r in enumerate(options) if r["action_id"] == current["action_id"]), 0)
+r = options[names.index(c2.selectbox("Action", names, index=idx))]
+st.session_state["detail_action"] = r["action_id"]
+
+# ---- Headline numbers ----------------------------------------------------
+st.markdown(f'<img src="{icon(r["name"], r["skill"])}" width="48"> '
+            f'<span style="font-size:1.6rem;font-weight:700;color:#f0c860">{r["name"]}</span>',
+            unsafe_allow_html=True)
+if not r["can_do"]:
+    st.warning(f"You need level {r['level_req']} {r['skill']} for this.")
+if r["has_limited_input"]:
+    st.warning("This needs an ingredient no skill can make (a boss drop or one-off item), "
+               "so you probably can't do it for a full hour.")
+
+per_hr = 3_600_000 / r["cycle_ms"]
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("XP/hr", f"{r['xp_hr']:,}", f"{r['xp_hr'] - r['base_xp_hr']:+,} vs base")
+m2.metric("GP/hr", gp(r["gp_hr"]), f"{gp(r['gp_hr'] - r['base_gp_hr'])} vs base")
+m3.metric("Time per action", f"{r['cycle_ms'] / 1000:.2f}s")
+m4.metric("XP per action", f"{r['xp_per_cycle']:.2f}")
+if r["success_chance"] < 1:
+    st.info(f"Success chance at your level: **{r['success_chance']:.0%}** (already included above).")
+if r["note"]:
+    st.caption(r["note"])
+for key, value in r["extra"].items():
+    st.caption(f"{key.replace('_', ' ').capitalize()}: {value:,}")
+
+# ---- Items in and out per hour ------------------------------------------
+left, right = st.columns(2)
+with left:
+    st.subheader("Uses per hour")
+    if r["inputs"] or r["coins_per_cycle"] < 0:
+        rows = [{"": icon(item_name(i)), "Item": item_name(i), "Per hour": q * per_hr} for i, q in r["inputs"]]
+        if r["coins_per_cycle"] < 0:
+            rows.append({"": icon("GP"), "Item": "Gold Pieces", "Per hour": -r["coins_per_cycle"] * per_hr})
+        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True,
+                     column_config={"": st.column_config.ImageColumn(width="small"),
+                                    "Per hour": st.column_config.NumberColumn(format="%.1f")})
+    else:
+        st.caption("Nothing. Free to do.")
+with right:
+    st.subheader("Makes per hour")
+    rows = [{"": icon(item_name(i)), "Item": item_name(i), "Type": kind, "Chance": chance, "Per hour": q * per_hr}
+            for i, kind, chance, q in r["outputs"]]
+    if r["coins_per_cycle"] > 0:
+        rows.append({"": icon("GP"), "Item": "Gold Pieces", "Type": "coins", "Chance": 1.0,
+                     "Per hour": r["coins_per_cycle"] * per_hr})
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True,
+                     column_config={"": st.column_config.ImageColumn(width="small"),
+                                    "Chance": st.column_config.NumberColumn(format="percent"),
+                                    "Per hour": st.column_config.NumberColumn(format="%.2f")})
+    else:
+        st.caption("No items, just XP.")
+
+# ---- Bonuses -------------------------------------------------------------
+st.subheader("Bonuses counted")
+if r["bonuses_used"]:
+    st.dataframe(pd.DataFrame([{"Bonus": pretty_stat(stat.split("@")[0]), "Amount": value, "From": label}
+                               for stat, value, label in r["bonuses_used"]]),
+                 hide_index=True, use_container_width=True,
+                 column_config={"Amount": st.column_config.NumberColumn(format="%+.3f")})
+    st.caption("Bonuses of the same type add together, then apply once, e.g. "
+               "XP = (base + flat) x (1 + total %). That's how the game does it.")
+else:
+    st.caption("None (load a save to see yours).")
+
+if r["bonuses_skipped"]:
+    with st.expander(f"Bonuses you have that aren't counted yet ({len(r['bonuses_skipped'])})"):
+        st.dataframe(pd.DataFrame([{"Bonus": pretty_stat(s), "From": label, "Why": why}
+                                   for s, label, why in r["bonuses_skipped"]]),
+                     hide_index=True, use_container_width=True)
+
+sidebar_status()

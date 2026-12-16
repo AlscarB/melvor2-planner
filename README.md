@@ -21,6 +21,7 @@ Game extract --> load_gamedata.py --> TiDB Cloud DB <-- Streamlit app
 (MelvorBase.json)                     (MySQL)             (reads only)
 ```
 
+- `app/` is the website (Streamlit): `Home.py` plus the pages in `app/pages/`.
 - `loader/load_gamedata.py` reads the game's data file and fills the database.
 - `sql/schema.sql` holds the tables and `sql/views.sql` holds the saved queries.
 - `planner/` is the shared code the loader and the website both use:
@@ -45,7 +46,7 @@ extract your own copy (steps below).
 | Bonuses that only apply in certain situations | Listed, not applied yet |
 | Hunting, Ranching, Agility rates | Later batch |
 | Combat and enemy drops | Later batch |
-| Website | Batch 3 |
+| Website (Streamlit): rates, action detail, item sources, Astrology advisor | Done (batch 3) |
 
 ## Setup (Windows, PowerShell)
 
@@ -66,3 +67,21 @@ extract your own copy (steps below).
 
 After a game patch, re-extract and run step 4 again. Past versions are kept
 in `action_history` for the patch tracker.
+
+## Run the website locally
+
+```powershell
+streamlit run app\Home.py
+```
+
+It opens in your browser and reads the database from your `.env`.
+
+## Deploy (Streamlit Community Cloud)
+
+1. Push to GitHub.
+2. On share.streamlit.io: **Create app**, pick this repo, branch `main`,
+   main file path `app/Home.py`.
+3. Under **Advanced settings > Secrets**, paste the contents of
+   `.streamlit/secrets.toml.example` with your real TiDB details.
+4. Deploy. After a game patch, re-run the loader on your PC; the website picks
+   up the new data on its next restart (or use **Reboot app**).

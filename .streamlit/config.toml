@@ -1,0 +1,14 @@
+# Streamlit settings for the website (safe to commit; secrets go in secrets.toml, which is git-ignored)
+[theme]
+base = "dark"
+primaryColor = "#f0c860"            # gold, like the game's highlights
+backgroundColor = "#1b1610"         # dark brown
+secondaryBackgroundColor = "#2a2218"
+textColor = "#eadfc8"
+font = "sans serif"
+
+[server]
+maxUploadSize = 20                  # MB; saves are ~150 KB
+
+[browser]
+gatherUsageStats = false

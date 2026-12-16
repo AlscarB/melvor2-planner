@@ -1,4 +1,7 @@
+# Shared by the loader (your PC) and the website (Streamlit Cloud)
 pymysql>=1.1
 python-dotenv>=1.0
 brotli>=1.1
 certifi
+streamlit>=1.40
+pandas>=2.0

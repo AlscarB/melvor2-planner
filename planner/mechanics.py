@@ -77,6 +77,12 @@ def interval_style_b(base, m, flat="FlatInterval", pct="PercentInterval"):
     return math.floor(base * (1 + m[pct]) + m[flat])
 
 
+def item_mod(m, stat, item):
+    """A bonus for one specific drop plus any that apply to every drop.
+    The bonus engine stores drop-specific ones as 'Stat@ItemId'."""
+    return m[stat] + m[f"{stat}@{item}"]
+
+
 def clamp01(x):
     return max(0.0, min(1.0, x))
 
@@ -134,11 +140,13 @@ def woodcutting(r, m=NO_MODS, level=None):
     qty = (r["Product"]["Quantity"] + int(m["FlatProductQuantity"])) * doubling(m)
     outputs = [(strip(r["Product"]["Item"]), "primary", 1.0, qty)]
     for p in r.get("RandomProductsPerHit", []):
-        chance = clamp01((p["Chance"] + m["FlatOnHitItemChance"]) * (1 + m["PercentOnHitItemChance"]))
-        outputs.append((strip(p["Item"]), "random", chance, chance * (p["Quantity"] + m["FlatOnHitItemQuantity"]) * hits))
+        i = strip(p["Item"])
+        chance = clamp01((p["Chance"] + item_mod(m, "FlatOnHitItemChance", i)) * (1 + item_mod(m, "PercentOnHitItemChance", i)))
+        outputs.append((i, "random", chance, chance * (p["Quantity"] + item_mod(m, "FlatOnHitItemQuantity", i)) * hits))
     for p in r.get("RandomProductsPerCut", []):
-        chance = clamp01((p["Chance"] + m["FlatOnCutItemChance"]) * (1 + m["PercentOnCutItemChance"]))
-        outputs.append((strip(p["Item"]), "random_cut", chance, chance * (p["Quantity"] + m["FlatOnCutItemQuantity"])))
+        i = strip(p["Item"])
+        chance = clamp01((p["Chance"] + item_mod(m, "FlatOnCutItemChance", i)) * (1 + item_mod(m, "PercentOnCutItemChance", i)))
+        outputs.append((i, "random_cut", chance, chance * (p["Quantity"] + item_mod(m, "FlatOnCutItemQuantity", i))))
     return blank(cycle_ms=tick * hits, xp=xp(r["BaseExperience"], m), outputs=outputs,
                  note=f"{hits} hits per tree, XP and log when the tree falls")
 
@@ -163,8 +171,9 @@ def mining(r, m=NO_MODS, level=None):
     qty = (r["Product"]["Quantity"] + int(m["FlatProductQuantity"])) * doubling(m)
     outputs = [(strip(r["Product"]["Item"]), "primary", 1.0, qty)]
     for x in r.get("RandomProductsPerHit", []):
-        chance = clamp01((x["Chance"] + m["FlatOnHitItemChance"]) * (1 + m["PercentOnHitItemChance"]))
-        outputs.append((strip(x["Item"]), "random", chance, chance * x["Quantity"] * hits))
+        i = strip(x["Item"])
+        chance = clamp01((x["Chance"] + item_mod(m, "FlatOnHitItemChance", i)) * (1 + item_mod(m, "PercentOnHitItemChance", i)))
+        outputs.append((i, "random", chance, chance * x["Quantity"] * hits))
     return blank(cycle_ms=tick * hits, xp=xp(r["BaseExperience"], m), outputs=outputs,
                  note=f"about {hits:.2f} hits per ore ({p:.0%} break chance per hit)")
 
