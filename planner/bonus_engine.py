@@ -85,7 +85,7 @@ def condition_met(t, check, profile, gd=None, rank_overrides=None):
         return have >= check.get("Count", 1)
     if t == "ValueStatistic":
         return _value_stat(profile, strip(check["Statistic"])) >= check.get("Value", 1)
-    if t.endswith("Statistic") and check.get("Statistic"):
+    if check.get("Statistic"):
         # Every other "...Statistic" check looks up one entry in a dictionary
         # statistic: ItemStatistic -> Item, AstrologyEventStatistic -> Event,
         # AgilityCourseStatistic -> Course, SlayerMasterStatistic -> Master...
@@ -344,6 +344,8 @@ def _describe(t, check):
         return f"Complete {name(check.get('Course'))} {check.get('Value', 1)} times in Agility"
     if t == "AstrologyEventStatistic":
         return f"Observe the {name(check.get('Event'))} Astrology event"
+    if t == "HuntingAnimalSpecies":
+        return f"Trap {check.get('Value', 1):,} {name(check.get('Species'))} in Hunting"
     if t == "EnemyStatistic":
         stat = strip(check.get("Statistic"))
         what = "Slayer task(s) on" if stat == "EnemyTasksCompleted" else "kill(s) of"
@@ -376,6 +378,8 @@ def _short(t, check, in_bank=False):
         return f"Agility: {name(check.get('Course'))} x{check.get('Value', 1)}"
     if t == "AstrologyEventStatistic":
         return f"Event: {name(check.get('Event'))}"
+    if t == "HuntingAnimalSpecies":
+        return f"Trap: {name(check.get('Species'))}"
     if t == "EnemyStatistic":
         stat = strip(check.get("Statistic"))
         return f"{'Slayer task' if stat == 'EnemyTasksCompleted' else 'Kill'}: {name(check.get('Enemy'))}"
@@ -534,7 +538,7 @@ def ranch_habits(raw, profile, settings=None):
     # Biggest enclosure you meet the requirements for (any, for base rates)
     limits = []
     for e in raw.get("Enclosures", []):
-        ok = profile is None or all(condition_met(strip(q["Type"]), q.get("Data") or {}, profile) is not False
+        ok = profile is None or all(condition_met(strip(q["Type"]), q.get("Data") or {}, profile, None) is not False
                                     for q in e["Requirements"])
         if ok:
             limits.append(e["Limit"])
@@ -543,6 +547,42 @@ def ranch_habits(raw, profile, settings=None):
     pack = settings.get("pack")
     return {"treats": given, "petted": settings.get("petted", True),
             "pack": full if pack is None else min(pack, full), "enclosure_limit": full}
+
+
+def enclosure_block(raw, profile, gd, short=False):
+    """Ranching: you can only keep an animal if you can build at least one
+    enclosure for it. If you can't, return what the first (easiest) one still
+    needs, e.g. 'Trap 1 Tame Elk in Hunting' for the Elk Enclosure."""
+    encs = raw.get("Enclosures") or []
+    if not encs:
+        return []
+    for e in encs:
+        if all(condition_met(strip(q["Type"]), q.get("Data") or {}, profile, gd) is not False
+               for q in e["Requirements"]):
+            return []
+    first = encs[0]
+    out = []
+    for q in first["Requirements"]:
+        t = strip(q["Type"])
+        if condition_met(t, q.get("Data") or {}, profile, gd) is False:
+            text = _short(t, q.get("Data") or {}) if short else _describe(t, q.get("Data") or {})
+            out.append(f"{first['Name']}: {text}" if not short else f"Pen: {text}")
+    return out
+
+
+def _merge_pen(missing, block):
+    """Add the enclosure's needs to an animal's list, skipping anything the
+    animal already lists (same text, or a level in the same skill)."""
+    out = list(missing)
+    for b in block:
+        core = b.split(": ", 1)[1] if ": " in b else b
+        m_ = re.fullmatch(r"(\w+) (?:level )?(\d+)", core)
+        if core in out or any(x.endswith(core) for x in out):
+            continue
+        if m_ and any(re.fullmatch(rf"{m_.group(1)} (?:level )?\d+", x) for x in out):
+            continue                                   # animal already needs a level in that skill
+        out.append(b)
+    return out
 
 
 def course_laps(gd, profile, rank_overrides=None):
@@ -589,6 +629,12 @@ def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limit
                 missing.append(f"Get a {first}{better} into your bank")
                 missing_short.append(f"Need trap: {first}")
                 unlock = "locked"
+            if a["skill_id"] == "Ranching":
+                block = enclosure_block(raw, profile, gd)
+                if block:
+                    missing = _merge_pen(missing, block)
+                    missing_short = _merge_pen(missing_short, enclosure_block(raw, profile, gd, short=True))
+                    unlock = "locked"
         else:
             unlock, missing, missing_short = "ok", [], []
         base = handler(a["raw"])
@@ -773,6 +819,9 @@ def ranch_animals(gd, profile, rank_overrides=None, settings=None):
         r = m.ranching(a["raw"], mods, habits)
         if profile:
             unlock, missing = check_requirements(a, profile, gd, rank_overrides, short=True)
+            block = enclosure_block(a["raw"], profile, gd, short=True)
+            if block:
+                unlock, missing = "locked", _merge_pen(missing, block)
         else:
             unlock, missing = "ok", []
         limit = habits["enclosure_limit"]
