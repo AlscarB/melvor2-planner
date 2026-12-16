@@ -29,8 +29,10 @@ st.session_state["detail_action"] = r["action_id"]
 st.markdown(f'<img src="{icon(r["name"], r["skill"])}" width="48"> '
             f'<span style="font-size:1.6rem;font-weight:700;color:#f0c860">{r["name"]}</span>',
             unsafe_allow_html=True)
-if not r["can_do"]:
-    st.warning(f"You need level {r['level_req']} {r['skill']} for this.")
+if r["unlock"] == "equip":
+    st.info("Almost: " + "; ".join(r["missing"]))
+elif r["unlock"] == "locked":
+    st.warning("You can't do this yet. Still needed:\n\n" + "\n".join(f"- {m}" for m in r["missing"]))
 if r["has_limited_input"]:
     st.warning("This needs an ingredient no skill can make (a boss drop or one-off item), "
                "so you probably can't do it for a full hour.")
@@ -39,14 +41,49 @@ per_hr = 3_600_000 / r["cycle_ms"]
 m1, m2, m3, m4 = st.columns(4)
 m1.metric("XP/hr", f"{r['xp_hr']:,}", f"{r['xp_hr'] - r['base_xp_hr']:+,} vs base")
 m2.metric("GP/hr", gp(r["gp_hr"]), f"{gp(r['gp_hr'] - r['base_gp_hr'])} vs base")
-m3.metric("Time per action", f"{r['cycle_ms'] / 1000:.2f}s")
-m4.metric("XP per action", f"{r['xp_per_cycle']:.2f}")
+# What one "action" means differs by skill
+unit = {"Agility": "lap", "Hunting": "catch"}.get(r["skill"], "action")
+m3.metric(f"Time per {unit}", f"{r['cycle_ms'] / 1000:.2f}s")
+m4.metric(f"XP per {unit}", f"{r['xp_per_cycle']:.2f}")
 if r["success_chance"] < 1:
-    st.info(f"Success chance at your level: **{r['success_chance']:.0%}** (already included above).")
+    what = {"Agility": "Laps finished without a restart",
+            "Hunting": "Chance to trap on the first try (it goes up after each miss; the rates include that)"}.get(
+        r["skill"], "Success chance at your level")
+    st.info(f"{what}: **{r['success_chance']:.0%}** (already included above).")
 if r["note"]:
     st.caption(r["note"])
+
+# Extra numbers some skills give, with friendly labels
+EXTRA_LABELS = {
+    "knowledge_per_hr": "Astrology Knowledge per hour",
+    "laps_per_hr": "Laps per hour",
+    "damage_per_hr": "Damage taken per hour (from failed obstacles; if your HP hits 0 you lose a toolbelt item)",
+    "fails_per_lap": "Failed obstacles per lap",
+    "rare_species_chance": "Rare species chance per catch",
+    "journal_level": "Your journal level for this animal",
+    "trap_attempts_per_catch": "Trap attempts per catch",
+}
+obstacles = None
 for key, value in r["extra"].items():
-    st.caption(f"{key.replace('_', ' ').capitalize()}: {value:,}")
+    if key == "obstacles":
+        obstacles = value
+        continue
+    label = EXTRA_LABELS.get(key) or (key.replace("_xp_per_hr", " technique XP per hour").replace("_", " ").capitalize())
+    if key == "main_technique":
+        label = "Main technique (gets full technique XP, others in the course get 25%)"
+    shown = f"{value:.1%}" if key == "rare_species_chance" else (value if isinstance(value, str) else f"{value:,}")
+    st.caption(f"{label}: {shown}")
+
+# Agility: each obstacle's chance, so you can see what's slowing the lap down
+if obstacles:
+    st.subheader("Obstacles")
+    st.caption("A failed obstacle sends you back to the start (unless a retry bonus kicks in), "
+               "so one low chance late in the lap costs a lot. Technique levels raise the chance; "
+               "a shortcut makes it 100% and instant.")
+    st.dataframe(pd.DataFrame(obstacles), hide_index=True, use_container_width=True,
+                 column_config={"Success": st.column_config.ProgressColumn(format="%d%%", min_value=0, max_value=100),
+                                "Seconds": st.column_config.NumberColumn(format="%.1f"),
+                                "Shortcut": st.column_config.CheckboxColumn()})
 
 # ---- Items in and out per hour ------------------------------------------
 left, right = st.columns(2)

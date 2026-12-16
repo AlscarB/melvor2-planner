@@ -17,6 +17,7 @@ Usage:
     python tools/save_reader.py "C:\\path\\to\\save.sav"         # prints a summary
     from tools.save_reader import read_save; profile = read_save(path)
 """
+import re
 import sys
 import math
 import struct
@@ -302,6 +303,163 @@ for _lvl in range(1, 120):
     _XP_TABLE.append(_total // 4)   # _XP_TABLE[n] = XP needed for level n+1
 
 
+def _level_from_table(xp, xp_for_level, cap):
+    """Level for an XP amount using one of the game's XP tables."""
+    level = 1
+    while level < cap and xp_for_level(level + 1) <= xp:
+        level += 1
+    return level
+
+
+def technique_xp_for_level(level):
+    """Components/Experience/AgilityTechniqueExperienceTable.cs"""
+    if level < 1:
+        return 0.0
+    c = 2 ** (1 / 3.25)
+    return math.floor(1 / 6 * (level ** 2 - level + 600 * ((2 ** (level / 3.25) - c) / (c - 1))))
+
+
+def journal_xp_for_level(level):
+    """Entities/Hunting/HuntingAnimalExperienceTable.cs"""
+    if level <= 1:
+        return 0.0
+    c = 2 ** (1 / 7)
+    return math.floor(1 / 12 * (level ** 2 - level + 100 * ((2 ** (level / 3.5) - c) / (c - 1))))
+
+
+def parse_techniques(r: Reader):
+    """Entities/Agility/AgilityTechniquesComponent.cs: count, then
+    (technique id, region holding its XP as a double). Level cap 40."""
+    out = {}
+    for _ in range(r.int32()):
+        tech = r.id()
+        reg = r.region()
+        xp = reg.double()
+        out[tech] = {"xp": xp, "level": _level_from_table(xp, technique_xp_for_level, 40)}
+    return out
+
+
+def parse_hunting_journal(r: Reader):
+    """Entities/Hunting/HuntingJournalComponent.cs + HuntingAnimalJournalEntry.cs:
+    count, then (animal id, region: discovered bool, XP double, ...). Cap 25."""
+    out = {}
+    for _ in range(r.int32()):
+        animal = r.id()
+        reg = r.region()
+        discovered = reg.bool()
+        xp = reg.double()
+        out[animal] = {"discovered": discovered, "xp": xp,
+                       "level": _level_from_table(xp, journal_xp_for_level, 25)}
+    return out
+
+
+def _find_regions(r: Reader, ids):
+    """Find '<game id> + region' pairs inside a block without reading the
+    parts before them (the start of an action's save holds shared timer
+    data we don't need). Each found region is checked to fit inside the
+    block, so a stray match can't throw anything off."""
+    found = {}
+    blob = r.b[r.i:r.end]
+    for gid in ids:
+        name = ("MelvorBase:" + gid).encode()
+        marker = bytes([len(name)]) + name
+        start = 0
+        while True:
+            at = blob.find(marker, start)
+            if at < 0:
+                break
+            after = r.i + at + len(marker)
+            if after + 4 <= r.end:
+                length = struct.unpack_from("<i", r.b, after)[0]
+                if 0 <= length <= r.end - after - 4:
+                    found[gid] = Reader(r.b, after + 4, after + 4 + length)
+                    break
+            start = at + 1
+    return found
+
+
+def parse_agility_shortcuts(r: Reader):
+    """Entities/Agility/ActiveAgilityCoursePath.cs -> ActiveAgilityObstacle.cs.
+    Each obstacle is saved as its id followed by a 1-byte region holding
+    'shortcut built' (true/false). We look for exactly that shape, which
+    avoids reading the shared timer data at the start of the block.
+    Returns the set of obstacle ids with a shortcut built."""
+    built = set()
+    blob = r.b[r.i:r.end]
+    for m in re.finditer(rb"MelvorBase:(\w+)", blob):
+        if blob[m.start() - 1] != len(m.group(0)):
+            continue                                     # not a length-prefixed id
+        after = m.end()
+        if after + 5 <= len(blob) and blob[after:after + 4] == b"\x01\x00\x00\x00" and blob[after + 4] in (0, 1):
+            if blob[after + 4] == 1:
+                built.add(m.group(1).decode())
+    return built
+
+
+def parse_hunting_animals(r: Reader, animal_ids):
+    """Entities/Hunting/ActiveHuntingAnimal.cs: your chosen trap, bait and
+    trapless settings for each animal."""
+    out = {}
+    for animal, reg in _find_regions(r, animal_ids).items():
+        reg.int32(); reg.int32(); reg.int32()            # tracks, step, required steps
+        trap = reg.id() if reg.bool() else None
+        reg.bool()                                       # species rolled
+        if reg.bool():
+            reg.id()                                     # current species
+        reg.int32()                                      # state
+        use_bait = reg.bool()
+        reg.int32(); reg.bool(); reg.int32()             # survey fails, bait used, trap fails
+        trapless = reg.bool()
+        out[animal] = {"trap": trap, "bait": use_bait, "trapless": trapless}
+    return out
+
+
+def parse_ranch(r: Reader):
+    """Entities/Ranching: RanchingPassiveComponent.cs -> ActiveRanchingLand.cs
+    -> ActiveRanchingEnclosure.cs -> ActiveRanchingAnimal.cs.
+
+    Each land is saved as its id + a region: bought (bool), has enclosure
+    (bool), then the enclosure id + region:
+      breed timer (21 bytes), maintenance (double),
+      animal count, then per animal: id + region:
+        sick, hunger, safety, satisfaction, wants pets, pet count, variant,
+        treats [(eaten today, treat id)], minutes of life left,
+        minutes until grown, minutes until it wants petting
+      auto-buy list, a timer, enclosure upgrades."""
+    lands = []
+    for land, reg in _find_regions(r, [f"Land{i}" for i in range(1, 16)]).items():
+        entry = {"land": land, "bought": reg.bool(), "enclosure": None, "maintenance": None,
+                 "animals": [], "upgrades": []}
+        if reg.bool():
+            entry["enclosure"] = reg.id()
+            enc = reg.region()
+            enc.bool(); enc.int32(); enc.int32(); enc.int32(); enc.int64()   # breed timer (21 bytes)
+            entry["maintenance"] = enc.double()
+            for _ in range(enc.int32()):
+                animal = enc.id()
+                a = enc.region()
+                rec = {"animal": animal, "sick": a.bool(), "hunger": a.double(), "safety": a.double(),
+                       "satisfaction": a.double(), "wants_pets": a.bool(), "pet_count": a.int32(),
+                       "variant": a.id(), "treats": {}}
+                for _ in range(a.int32()):
+                    eaten = a.bool()
+                    rec["treats"][a.id()] = eaten
+                rec["life_min_left"] = a.double()
+                rec["grow_min_left"] = a.double()
+                rec["pet_min_left"] = a.double()
+                entry["animals"].append(rec)
+            try:
+                for _ in range(enc.int32()):
+                    enc.id()                                     # auto-buy list
+                enc.bool(); enc.int32(); enc.int32(); enc.int32(); enc.int64()   # timer (21 bytes)
+                entry["upgrades"] = [enc.id() for _ in range(enc.int32())]
+            except Exception:  # noqa: BLE001 - upgrades are a nice-to-have
+                pass
+        lands.append(entry)
+    lands.sort(key=lambda x: int(x["land"][4:]))
+    return lands
+
+
 def xp_to_level(xp: float) -> int:
     for level in range(1, 120):
         if xp < _XP_TABLE[level]:
@@ -337,7 +495,8 @@ def read_save_bytes(raw: bytes) -> dict:
     profile = {"skills": {}, "toolbelt": {}, "pets": {}, "mastery_guild": {},
                "astrology": {}, "shop": {}, "quests": {}, "equipment": {},
                "bank": {}, "wallet": {}, "value_stats": {}, "item_stats": {},
-               "errors": safe.errors}
+               "techniques": {}, "agility_shortcuts": set(), "hunting_journal": {},
+               "hunting_settings": {}, "ranch": [], "errors": safe.errors}
 
     for name, reg in modules.items():
         # A module's parts are named chunks. Some modules end with an extra
@@ -370,6 +529,20 @@ def read_save_bytes(raw: bytes) -> dict:
             profile["quests"] = safe(lambda p=parts: parse_quests(p["Quests"]), {})
         if name == "Combat" and "Equipment" in parts:
             profile["equipment"] = safe(lambda p=parts: parse_equipment(p["Equipment"]), {})
+        if name == "Agility":
+            if "Techniques" in parts:
+                profile["techniques"] = safe(lambda p=parts: parse_techniques(p["Techniques"]), {})
+            if "Action" in parts:
+                profile["agility_shortcuts"] = safe(
+                    lambda p=parts: parse_agility_shortcuts(p["Action"]), set())
+        if name == "Hunting":
+            if "Journal" in parts:
+                profile["hunting_journal"] = safe(lambda p=parts: parse_hunting_journal(p["Journal"]), {})
+            if "Action" in parts:
+                profile["hunting_settings"] = safe(
+                    lambda p=parts: parse_hunting_animals(p["Action"], list(profile["hunting_journal"])), {})
+        if name == "Ranching" and "Passive" in parts:
+            profile["ranch"] = safe(lambda p=parts: parse_ranch(p["Passive"]), [])
         if name == "Bank":
             if "Inventory" in parts:
                 profile["bank"] = safe(lambda p=parts: parse_bank(p["Inventory"]), {})

@@ -24,6 +24,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from planner import mechanics as m          # noqa: E402
 from planner.mechanics import strip         # noqa: E402
 from planner.db import connect              # noqa: E402
+from planner import synthetic               # noqa: E402
 
 # Skill groups as they appear in the game's sidebar
 SKILL_GROUPS = {
@@ -179,6 +180,13 @@ def main(extract_path: str):
             owners[cat["Id"]].add(strip(entity))
     category_skill = {cat: next(iter(s)) for cat, s in owners.items() if len(s) == 1}
 
+    # Agility paths and Hunting animals are spread over several game objects;
+    # combine each into one record first (see planner/synthetic.py)
+    objects = dict(objects)
+    objects["AgilityPath"] = synthetic.agility_paths(objects)
+    objects["HuntingAnimal"] = synthetic.hunting_animals(objects)
+    objects["RanchingAnimal"] = synthetic.ranching_animals(objects)
+
     actions, inputs, outputs, reqs = [], [], [], []
     skipped = []
     for source_type, (fixed_skill, handler) in m.HANDLERS.items():
@@ -323,6 +331,11 @@ def main(extract_path: str):
             if rank:
                 guild_bonuses.append((g["Id"], skill, rank, g["DisplayName"]))
 
+    # ---- Recipe categories (some are locked as a whole) ---------------
+    categories = [(c["Id"], item_name(c.get("DisplayName")),
+                   json.dumps(c["Requirements"]) if c.get("Requirements") else None)
+                  for c in objects.get("RecipeCategory", [])]
+
     # ---- Skills ------------------------------------------------------
     skills = [(s, s, group, s in m.SUPPORTED_SKILLS) for group, names in SKILL_GROUPS.items() for s in names]
     known = {s[0] for s in skills}
@@ -354,6 +367,7 @@ def main(extract_path: str):
             bulk(cur, "INSERT INTO astrology_node VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", nodes)
             bulk(cur, "INSERT INTO bonus (source_type, source_id, scope, stats_type, stat_name, stat_group, value,"
                       " ctx_skill, ctx_json, condition_json) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", bonuses)
+            bulk(cur, "INSERT INTO recipe_category VALUES (%s,%s,%s)", categories)
             bulk(cur, "INSERT INTO guild_task VALUES (%s,%s,%s,%s,%s,%s,%s)", guild_tasks)
             bulk(cur, "INSERT INTO guild_rank VALUES (%s,%s,%s,%s,%s)", guild_ranks)
             bulk(cur, "INSERT INTO guild_bonus VALUES (%s,%s,%s,%s)", guild_bonuses)

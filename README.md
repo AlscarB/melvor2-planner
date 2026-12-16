@@ -26,10 +26,12 @@ Game extract --> load_gamedata.py --> TiDB Cloud DB <-- Streamlit app
 - `sql/schema.sql` holds the tables and `sql/views.sql` holds the saved queries.
 - `planner/` is the shared code the loader and the website both use:
   - `mechanics.py`: rate maths for each skill, copied from the game's own code
-  - `save_reader.py`: reads a `.sav` file (levels, bank, toolbelt, Astrology, shop, quests, guild tasks)
+  - `save_reader.py`: reads a `.sav` file (levels, bank, toolbelt, Astrology, shop, quests, guild tasks,
+    Agility techniques and shortcuts, Hunting journal, your ranch)
   - `bonus_engine.py`: works out which bonuses you have and your real rates
   - `gamedata.py`: loads the game data back out of the database
   - `report.py`: prints your rates as text (`python -m planner.report save.sav`)
+  - `synthetic.py`: combines Agility courses/paths/obstacles, Hunting animals/traps and Ranching animals/enclosures into one record each
   - `icons.py`: stand-in icons (no game art)
 
 **This repo never contains files from the game.** To run the loader yourself,
@@ -40,11 +42,12 @@ extract your own copy (steps below).
 | Area | Status |
 |---|---|
 | Items, shop, quests, Astrology nodes | Loaded |
-| Base rates: every skilling skill except Hunting, Ranching and Agility | Done |
+| Base rates: every skilling skill | Done |
 | Your rates from a save: Astrology nodes, shop upgrades, toolbelt, gear, pets, Mastery Guild rank | Done (batch 2) |
 | Cooking and Thieving success from your level | Done (batch 2) |
 | Bonuses that only apply in certain situations | Listed, not applied yet |
-| Hunting, Ranching, Agility rates | Later batch |
+| Agility (laps with restarts, technique levels, shortcuts) and Hunting (survey, track, trap, journal levels) | Done (batch 4) |
+| Ranch planner: animals compared per full enclosure, your ranch's output, food and upkeep from the save | Done (batch 5) |
 | Combat and enemy drops | Later batch |
 | Website (Streamlit): rates, action detail, item sources, Astrology advisor | Done (batch 3) |
 

@@ -23,11 +23,16 @@ it's great.
   and how bonuses stack. Bonuses of the same type add together, then apply once.
 - **Base rates** = no bonuses, 100% success. **Your rates** = your levels, Astrology nodes,
   shop upgrades, toolbelt gear and potions, equipment, pets and Mastery Guild rank.
+- **Agility**: each obstacle's chance comes from your technique level. A fail sends you back to
+  the start, so the lap time counts every restart. Shortcuts you've built count as instant.
+- **Ranching** (Ranch planner page): every hour each animal gives XP and products x happiness and eats.
+  Rates are averaged over its life (child stage at half rate, bonus variants, price spread over its life).
+- **Hunting**: one "action" is one catch (survey, track, trap). Your journal level for each
+  animal, your best trap in the bank and your bait are all counted.
 - GP values use the bank's sell prices: items made minus items used, plus any coins.
 - Your save is read in memory for your session only. It's never stored or shared.
 
 ### Not covered yet
-- Hunting, Ranching and Agility rates
 - Combat, enemy drops and Slayer
 - Bonuses that only apply in certain situations (listed on each action, not added in)
 - Random Astrology events

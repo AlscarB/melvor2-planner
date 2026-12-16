@@ -48,7 +48,7 @@ else:
         st.dataframe(table, hide_index=True, use_container_width=True, height=420,
                      column_config={"XP gain": st.column_config.NumberColumn(format="percent"),
                                     "GP gain": st.column_config.NumberColumn(format="percent")})
-        st.caption("Blank gain = the node boosts something we don't model yet (combat, Hunting, Agility...) "
+        st.caption("Blank gain = the node boosts something we don't model yet (combat, Ranching...) "
                    "or a bonus type that doesn't change XP or GP (e.g. healing). "
                    "'Ready' is how long studying that constellation takes at your knowledge rate.")
 

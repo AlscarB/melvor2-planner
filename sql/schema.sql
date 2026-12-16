@@ -28,6 +28,7 @@ DROP TABLE IF EXISTS bonus;
 DROP TABLE IF EXISTS guild_bonus;
 DROP TABLE IF EXISTS guild_rank;
 DROP TABLE IF EXISTS guild_task;
+DROP TABLE IF EXISTS recipe_category;
 DROP TABLE IF EXISTS astrology_node;
 DROP TABLE IF EXISTS constellation;
 DROP TABLE IF EXISTS quest_reward;
@@ -98,7 +99,7 @@ CREATE TABLE action (
     currency_gp_per_cycle DECIMAL(14,4) NOT NULL DEFAULT 0, -- expected GP picked up per cycle (e.g. Thieving coins)
     -- Some actions can fail. Base rates assume success; the app applies
     -- your level using these numbers.
-    success_model    ENUM('none','cooking','thieving') NOT NULL DEFAULT 'none',
+    success_model    ENUM('none','cooking','thieving','agility','hunting') NOT NULL DEFAULT 'none',
     difficulty       INT          NULL,    -- Cooking: Difficulty. Thieving: Perception.
     successes_per_cycle INT       NOT NULL DEFAULT 1,     -- Thieving: stages needed for the XP
     mechanic_note    VARCHAR(255) NULL,                   -- plain-English reminder of how the maths works
@@ -131,6 +132,16 @@ CREATE TABLE action_output (
     INDEX idx_output_item (item_id),         -- fast "where does item X come from?"
     FOREIGN KEY (action_id) REFERENCES action(action_id),
     FOREIGN KEY (item_id)   REFERENCES item(item_id)
+);
+
+-- ---------------------------------------------------------------------
+-- Recipe categories. Some whole categories are locked behind something
+-- (e.g. Star Forge recipes need an Astrology major node).
+-- ---------------------------------------------------------------------
+CREATE TABLE recipe_category (
+    category_id       VARCHAR(80)  NOT NULL PRIMARY KEY,
+    name              VARCHAR(120) NOT NULL,
+    requirements_json JSON         NULL        -- raw game requirements, checked by the website
 );
 
 -- ---------------------------------------------------------------------

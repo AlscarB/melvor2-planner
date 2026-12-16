@@ -42,7 +42,8 @@ for r in all_rates:
         if i == item and qty > 0:
             rows.append({"": icon(r["name"], r["skill"]), "Skill": r["skill"], "Action": r["name"],
                          "Level": r["level_req"], "Per hour": qty * per_hr, "Chance": chance, "Type": kind,
-                         "Can do": "✓" if r["can_do"] else "", "XP/hr": r["xp_hr"]})
+                         "Needs": ", ".join(r["missing_short"]),
+                         "Can do": {"ok": "✓", "equip": "Equip item"}.get(r["unlock"], ""), "XP/hr": r["xp_hr"]})
 if rows:
     df = pd.DataFrame(rows).sort_values("Per hour", ascending=False)
     st.dataframe(df, hide_index=True, use_container_width=True,

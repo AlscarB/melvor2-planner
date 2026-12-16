@@ -17,6 +17,7 @@ WHAT ISN'T COUNTED YET (reported, never silently dropped):
   - Mastery Guild tasks the save can't confirm (e.g. combat kill counts)
 """
 import math
+import re
 from collections import defaultdict
 
 from planner import mechanics as m
@@ -38,13 +39,42 @@ def _task_done(task, skill, profile):
     if kind == "trigger":              # one-off event, e.g. "find a rare item"
         return bool(saved.get("trigger_met"))
 
-    t = task["check_type"]
+    return condition_met(task["check_type"], check, profile)
+
+
+def condition_met(t, check, profile, gd=None, rank_overrides=None):
+    """Check one game condition against a save: True, False, or None if we
+    can't tell from the save. Used for Mastery Guild tasks AND for the extra
+    unlock requirements on actions (e.g. 'complete Ashen Lands Trail 50 times').
+    Each case mirrors the game's own condition class of the same name."""
     if t == "Level":
         target = strip(check["Component"]["Entity"])
         return profile["skills"].get(target, {}).get("level", 1) >= check["Level"]
     if t == "PetUnlocked":
         target = strip(check["Component"]["Entity"])
         return bool(profile["pets"].get(target, {}).get(strip(check["Pet"])))
+    if t == "ShopPurchase":
+        return profile["shop"].get(strip(check["ShopPurchase"]), 0) >= check.get("Amount", 1)
+    if t == "ToolbeltItemEquipped":
+        skill = strip(check["Component"]["Entity"])
+        item = strip(check["Item"])
+        return any(slot["item"] == item for slot in profile["toolbelt"].get(skill, {}).values())
+    if t in ("AstrologyMajorNodeUnlocked", "AstrologyMinorNodeUnlocked"):
+        node = strip(check.get("MajorNode") or check.get("MinorNode") or check.get("Node"))
+        key = "major_nodes" if "Major" in t else "minor_nodes"
+        return any(node in c[key] for c in profile["astrology"].values())
+    if t == "MasteryGuildRank" and gd is not None:
+        skill = strip(check["Component"]["Entity"])
+        ranks = gd.guild_ranks.get(skill, [])
+        need = next((r["rank_order"] for r in ranks if r["rank_id"] == strip(check["Rank"])), None)
+        if need is None:
+            return None
+        if rank_overrides and skill in rank_overrides:
+            have = next((r["rank_order"] for r in ranks if r["rank_id"] == rank_overrides[skill]), 0)
+        else:
+            rank, *_ = guild_rank(gd, profile, skill)
+            have = rank["rank_order"] if rank else 0
+        return have >= need
     if t in ("AstrologyMinorNodeUnlockCount", "AstrologyMajorNodeUnlockCount"):
         key = "minor_nodes" if "Minor" in t else "major_nodes"
         if check.get("Constellation"):
@@ -54,18 +84,17 @@ def _task_done(task, skill, profile):
             have = sum(len(c[key]) for c in profile["astrology"].values())
         return have >= check.get("Count", 1)
     if t == "ValueStatistic":
-        stat = strip(check["Statistic"])
-        return _value_stat(profile, stat) >= check.get("Value", 1)
+        return _value_stat(profile, strip(check["Statistic"])) >= check.get("Value", 1)
     if t.endswith("Statistic") and check.get("Statistic"):
         # Every other "...Statistic" check looks up one entry in a dictionary
-        # statistic: e.g. ItemStatistic -> Item, AstrologyEventStatistic -> Event,
-        # SlayerMasterStatistic -> Master. The key is the other ID in the check.
+        # statistic: ItemStatistic -> Item, AstrologyEventStatistic -> Event,
+        # AgilityCourseStatistic -> Course, SlayerMasterStatistic -> Master...
         stat = profile["item_stats"].get(strip(check["Statistic"]))
         key = next((strip(v) for k, v in check.items()
                     if k not in ("Statistic", "Component") and isinstance(v, str) and v.startswith("MelvorBase:")), None)
-        if stat is None or key is None:
-            return False if key else None
-        return stat.get(key, 0) >= check.get("Value", 1)
+        if key is None:
+            return None
+        return (stat or {}).get(key, 0) >= check.get("Value", 1)
     return None
 
 
@@ -211,6 +240,27 @@ def _matches(bonus, action):
             have = strip(raw.get("Subcategory"))
         elif key == "RecipeType":
             have = strip(raw.get("RecipeType"))
+        # ---- Hunting targets
+        elif key == "Animal":
+            have = raw.get("AnimalId") or action["game_id"]
+        elif key == "Tool" or key == "TrapType":
+            have = strip(raw.get(key))
+        elif key == "Location" and action["skill_id"] == "Hunting":
+            have = raw.get("LocationId")
+        # ---- Agility targets
+        elif key == "Location" and action["skill_id"] == "Agility":
+            have = strip(raw.get("Category"))
+        elif key == "Course":
+            have = raw.get("CourseId")
+        elif key == "Path":
+            have = action["game_id"]
+        elif key in ("Obstacle", "Technique"):
+            # Aimed at single obstacles: applies if the path has one, and
+            # mechanics.py applies it only to those obstacles (see mods_for_action)
+            field = "Id" if key == "Obstacle" else "Technique"
+            if any(strip(o.get(field)) == want for o in raw.get("Obstacles", [])):
+                continue
+            return False
         elif key == "Item":
             if bonus["stat_name"] in ITEM_SCOPED:
                 if want in _random_items(action):
@@ -255,6 +305,10 @@ def mods_for_action(action, active):
         if stat in ITEM_SCOPED and "Item" in b["ctx_json"]:
             # Stored per drop, e.g. 'FlatOnHitItemChance@BirdNest'; mechanics.py reads it
             key = f"{stat}@{b['ctx_json']['Item']}"
+        elif "Obstacle" in b["ctx_json"]:
+            key = f"{stat}@{b['ctx_json']['Obstacle']}"           # one Agility obstacle
+        elif "Technique" in b["ctx_json"]:
+            key = f"{stat}@tech:{b['ctx_json']['Technique']}"     # obstacles of one technique
         mods[key] += b["value"] * mult
         used.append((stat, b["value"] * mult, label))
     return mods, used, skipped
@@ -272,6 +326,158 @@ def _value(gd, rates):
     return made - used + rates["gp"]
 
 
+def _describe(t, check):
+    """Plain-English version of a requirement, for the website."""
+    name = lambda v: re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", strip(v) or "")  # noqa: E731
+    if t == "Level":
+        return f"{strip(check['Component']['Entity'])} level {check['Level']}"
+    if t == "ShopPurchase":
+        return f"Buy {name(check['ShopPurchase'])} from the shop"
+    if t == "ToolbeltItemEquipped":
+        return f"{name(check['Item'])} in your {strip(check['Component']['Entity'])} toolbelt"
+    if t.startswith("AstrologyMajorNode") or t.startswith("AstrologyMinorNode"):
+        node = check.get("MajorNode") or check.get("MinorNode") or check.get("Node")
+        return f"Unlock Astrology node {name(node)}"
+    if t == "MasteryGuildRank":
+        return f"Reach {name(check['Rank'])} in the Mastery Guild"
+    if t == "AgilityCourseStatistic":
+        return f"Complete {name(check.get('Course'))} {check.get('Value', 1)} times in Agility"
+    if t == "AstrologyEventStatistic":
+        return f"Observe the {name(check.get('Event'))} Astrology event"
+    if t == "EnemyStatistic":
+        stat = strip(check.get("Statistic"))
+        what = "Slayer task(s) on" if stat == "EnemyTasksCompleted" else "kill(s) of"
+        if stat == "EnemyKilled":
+            what = "kill(s) of"
+        return f"Complete {check.get('Value', 1):,} {what} {name(check.get('Enemy'))}"
+    if t == "ItemStatistic":
+        if strip(check.get("Statistic")) == "BankItemFound" and check.get("Value", 1) == 1:
+            return f"Find a {name(check.get('Item'))}"
+        stat = name(check.get("Statistic")).replace("Item Gained", "").strip()
+        return f"Get {check.get('Value', 1):,} {name(check.get('Item'))} from {stat}"
+    return name(t)
+
+
+def _short(t, check, in_bank=False):
+    """A few-word version of _describe, so it fits in a table cell.
+    The full sentence is shown under the table and on the Action detail page."""
+    name = lambda v: re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", strip(v) or "")  # noqa: E731
+    if t == "Level":
+        return f"{strip(check['Component']['Entity'])} {check['Level']}"
+    if t == "ShopPurchase":
+        return f"Shop: {name(check['ShopPurchase'])}"
+    if t == "ToolbeltItemEquipped":
+        return f"Equip {name(check['Item'])} (bank)" if in_bank else f"Toolbelt: {name(check['Item'])}"
+    if t.startswith("AstrologyMajorNode") or t.startswith("AstrologyMinorNode"):
+        return f"Node: {name(check.get('MajorNode') or check.get('MinorNode') or check.get('Node'))}"
+    if t == "MasteryGuildRank":
+        return f"Guild: {name(check['Rank'])}"
+    if t == "AgilityCourseStatistic":
+        return f"Agility: {name(check.get('Course'))} x{check.get('Value', 1)}"
+    if t == "AstrologyEventStatistic":
+        return f"Event: {name(check.get('Event'))}"
+    if t == "EnemyStatistic":
+        stat = strip(check.get("Statistic"))
+        return f"{'Slayer task' if stat == 'EnemyTasksCompleted' else 'Kill'}: {name(check.get('Enemy'))}"
+    if t == "ItemStatistic":
+        if strip(check.get("Statistic")) == "BankItemFound" and check.get("Value", 1) == 1:
+            return f"Find: {name(check.get('Item'))}"
+        return f"{check.get('Value', 1):,}x {name(check.get('Item'))}"
+    return name(t)
+
+
+def _course_time(check, profile, course_laps):
+    """For 'complete course X N times': how many you still need and how long
+    that takes at your best lap rate on that course. Returns text or ''."""
+    if course_laps is None:
+        return ""
+    course = strip(check.get("Course"))
+    done = (profile["item_stats"].get(strip(check.get("Statistic"))) or {}).get(course, 0)
+    left = max(0, check.get("Value", 1) - done)
+    laps = course_laps.get(course)
+    if not isinstance(laps, (int, float)) or not laps:
+        why = "; ".join(laps) if isinstance(laps, list) and laps else "locked"
+        return f"{done:,.0f}/{check.get('Value', 1):,}, course needs {why}"
+    hrs = left / laps
+    when = f"{hrs * 60:.0f} min" if hrs < 1 else f"{hrs:.1f} hrs"
+    return f"{done:,.0f}/{check.get('Value', 1):,}, ~{when}"
+
+
+def check_requirements(action, profile, gd, rank_overrides=None, short=False, course_laps=None):
+    """Can this player do this action? Checks the action's own requirements
+    and its category's. Returns (status, [problems]):
+      'ok'      everything met
+      'equip'   only a toolbelt item is missing, and it's in your bank
+      'locked'  something else is missing (or a level)
+    short=True gives the few-word versions (for table cells) instead.
+    course_laps = {Agility course: laps per hour} adds 'how long to unlock'
+    to Agility course requirements.
+    A requirement marked IsOr passes if it OR the one before it is met."""
+    reqs = list(action["raw"].get("Requirements") or [])
+    reqs += gd.category_reqs.get(strip(action["raw"].get("Category")) or "", None) or []
+    status, problems = "ok", []
+    # Quest-only actions: the game only shows them during certain quest steps
+    # (DisplayRequirements). The save tells us if a quest is not started,
+    # in progress or done, but not which step, so in-progress counts as OK.
+    steps = [q["Data"] for q in action["raw"].get("DisplayRequirements") or []
+             if strip(q["Type"]) in ("QuestStepActive", "QuestTaskGoalActive")]
+    if steps:
+        states = {strip(d["Quest"]): profile["quests"].get(strip(d["Quest"]), "Unstarted") for d in steps}
+        if not any(s_ == "InProgress" for s_ in states.values()):
+            qid = next(iter(states))
+            qname = gd.quest_names.get(qid, qid)
+            done = all(s_ in ("Completed", "Claimed") for s_ in states.values())
+            if short:
+                problems.append(f"Quest only: {qname}" + (" (done)" if done else ""))
+            else:
+                problems.append(f"Only available during the quest {qname}"
+                                + (", which you've finished" if done else ", which you haven't started"))
+            status = "locked"
+    prev_met = True
+    for q in reqs:
+        t, check = strip(q["Type"]), q.get("Data") or {}
+        met = condition_met(t, check, profile, gd, rank_overrides)
+        if check.get("IsOr") and prev_met:
+            continue                                   # the alternative before it already passed
+        prev_met = met is not False
+        if met is not False:
+            continue                                   # met, or something we can't check
+        in_bank = t == "ToolbeltItemEquipped" and profile["bank"].get(strip(check["Item"]), 0) > 0
+        if short:
+            text = _short(t, check, in_bank)
+        else:
+            text = _describe(t, check)
+            text = f"Equip {text} (it's in your bank)" if in_bank else text
+        if t == "AgilityCourseStatistic":
+            extra = _course_time(check, profile, course_laps)
+            text += f" ({extra})" if extra else ""
+        if in_bank:
+            problems.append(text)
+            status = "equip" if status == "ok" else status
+        else:
+            problems.append(text)
+            status = "locked"
+    return status, _tidy(problems)
+
+
+def _tidy(problems):
+    """Drop repeats, and when one skill's level is listed more than once
+    (course + area, or animal + trapless) keep only the highest."""
+    best = {}
+    for p in problems:
+        m_ = re.fullmatch(r"(\w+) (?:level )?(\d+)", p)
+        if m_:
+            best[m_.group(1)] = max(best.get(m_.group(1), 0), int(m_.group(2)))
+    out = []
+    for p in problems:
+        m_ = re.fullmatch(r"(\w+) (?:level )?(\d+)", p)
+        if m_ and int(m_.group(2)) != best[m_.group(1)]:
+            continue
+        if p not in out:
+            out.append(p)
+    return out
+
+
 def limited_items(gd):
     """Items no skill can make (boss drops, quest items...). Recipes that need
     them look great on paper but can't be repeated for an hour."""
@@ -282,17 +488,109 @@ def limited_items(gd):
     return {i for i in gd.items if i not in made}
 
 
-def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limited=None):
+def player_context(action, profile):
+    """What the maths needs to know about YOU for this action.
+    Most skills only need your level. Agility needs your technique levels
+    and shortcuts; Hunting needs this animal's journal level, your trap and
+    bait. None = base rates (no save loaded)."""
+    if not profile:
+        return None
+    level = profile["skills"].get(action["skill_id"], {}).get("level", 1)
+    if action["skill_id"] == "Agility":
+        return {"level": level,
+                "techniques": {t: v["level"] for t, v in profile.get("techniques", {}).items()},
+                "shortcuts": profile.get("agility_shortcuts", set())}
+    if action["skill_id"] == "Hunting":
+        raw = action["raw"]
+        animal = raw.get("AnimalId") or action["game_id"]
+        j = profile.get("hunting_journal", {}).get(animal, {})
+        bank = profile.get("bank", {})
+        # Best trap you own (the game also auto-picks from the end of the list)
+        owned = [t["Id"] for t in raw.get("Traps", []) if bank.get(t["Id"], 0) > 0]
+        bait = raw.get("PreferredBait")
+        return {"level": level,
+                "journal": j.get("level", 1), "discovered": j.get("discovered", True),
+                "trap": owned[-1] if owned else None,
+                "bait": bool(bait) and bank.get(strip(bait), 0) > 0}
+    if action["skill_id"] == "Ranching":
+        return ranch_habits(action["raw"], profile)
+    return level
+
+
+def ranch_habits(raw, profile, settings=None):
+    """The ranch habits the maths assumes, unless the Ranch planner page
+    overrides them (settings): treats you have in the bank are given, animals
+    are petted, and the enclosure is the biggest one you can build, full."""
+    settings = settings or {}
+    bank = profile.get("bank", {}) if profile else {}
+    treats = {strip(t["Item"]) for t in raw.get("Treats") or []}
+    choice = settings.get("treats", "bank")
+    if choice == "all":
+        given = treats
+    elif choice == "bank":
+        given = {t for t in treats if bank.get(t, 0) > 0}
+    else:
+        given = set()
+    # Biggest enclosure you meet the requirements for (any, for base rates)
+    limits = []
+    for e in raw.get("Enclosures", []):
+        ok = profile is None or all(condition_met(strip(q["Type"]), q.get("Data") or {}, profile) is not False
+                                    for q in e["Requirements"])
+        if ok:
+            limits.append(e["Limit"])
+    # None buildable yet: assume the first tier, so locked animals still compare fairly
+    full = max(limits) if limits else min((e["Limit"] for e in raw.get("Enclosures", [])), default=1)
+    pack = settings.get("pack")
+    return {"treats": given, "petted": settings.get("petted", True),
+            "pack": full if pack is None else min(pack, full), "enclosure_limit": full}
+
+
+def course_laps(gd, profile, rank_overrides=None):
+    """Your best laps per hour on each Agility course you can run now
+    (used to say how long an Agility-locked unlock will take)."""
+    best, blocked = {}, {}
+    for r in personal_rates(gd, profile, rank_overrides, "Agility", _laps={}):
+        course = r["raw_course"]
+        if r["unlock"] == "ok":
+            best[course] = max(best.get(course, 0), r["extra"].get("laps_per_hr", 0))
+        else:
+            blocked[course] = r["missing_short"]
+    # A course you can't run yet: remember what's stopping it instead
+    return {c: best.get(c) or blocked.get(c, []) for c in set(best) | set(blocked)}
+
+
+def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limited=None, _laps=None):
     """One row per action: base and YOUR rates, plus what changed them.
     profile=None gives plain base rates (for visitors without a save)."""
     active = active_bonuses(gd, profile, rank_overrides) if profile else []
     limited = limited if limited is not None else set()
+    # Lap rates are only worked out if something on this list needs them
+    if profile and _laps is None:
+        needs = any(strip(q["Type"]) == "AgilityCourseStatistic"
+                    for a in gd.actions if not only_skill or a["skill_id"] == only_skill
+                    for q in a["raw"].get("Requirements") or [])
+        _laps = course_laps(gd, profile, rank_overrides) if needs else {}
     rows = []
     for a in gd.actions:
         if only_skill and a["skill_id"] != only_skill:
             continue
         handler = m.HANDLERS[a["source_type"]][1]
-        level = profile["skills"].get(a["skill_id"], {}).get("level", 1) if profile else None
+        level = player_context(a, profile)
+        if profile:
+            unlock, missing = check_requirements(a, profile, gd, rank_overrides, course_laps=_laps)
+            _, missing_short = check_requirements(a, profile, gd, rank_overrides, short=True, course_laps=_laps)
+            # Hunting with a trap: you need one of the right traps in your bank
+            raw = a["raw"]
+            if a["skill_id"] == "Hunting" and not raw.get("IsTrapless") and raw.get("Traps") \
+                    and isinstance(level, dict) and level.get("trap") is None:
+                first = raw["Traps"][0]["Name"]
+                kind = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", strip(raw.get("TrapType"))).lower()
+                better = f" (or a better {kind})" if len(raw["Traps"]) > 1 else ""
+                missing.append(f"Get a {first}{better} into your bank")
+                missing_short.append(f"Need trap: {first}")
+                unlock = "locked"
+        else:
+            unlock, missing, missing_short = "ok", [], []
         base = handler(a["raw"])
         mods, used, skipped = mods_for_action(a, active)
         mine = handler(a["raw"], mods, level)
@@ -303,8 +601,11 @@ def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limit
         gp_cycle = _value(gd, mine)
         rows.append({
             "action_id": a["action_id"], "skill": a["skill_id"], "name": a["name"],
+            "raw_course": a["raw"].get("CourseId"),
             "game_id": a["game_id"], "category": a["category"], "icon_path": a["icon_path"],
-            "level_req": a["level_req"], "can_do": level is None or level >= a["level_req"],
+            "level_req": a["level_req"],
+            # can_do = every requirement met (level, quests, shop, toolbelt items...)
+            "can_do": unlock == "ok", "unlock": unlock, "missing": missing, "missing_short": missing_short,
             "base_xp_hr": round(base["xp"] * base_per_hr),
             "xp_hr": round(mine["xp"] * per_hr),
             "base_gp_hr": round(_value(gd, base) * base_per_hr),
@@ -404,3 +705,154 @@ def node_options(gd, profile, rank_overrides=None, limited=None):
                 "hours": (knowledge_left / kph) if kph and knowledge_left else 0.0,
             })
     return out
+
+
+# ---------------------------------------------------------------------
+# 6. Agility technique targets
+# ---------------------------------------------------------------------
+
+def technique_targets(gd, profile, rows):
+    """For each Agility technique: your level, the best place to train it,
+    and the next levels that matter, i.e. the level where some path's
+    obstacles of this technique reach 100% success.
+
+    Success is 100% once level >= difficulty + 1 (ActiveAgilityObstacle.cs:
+    gap = difficulty - level + 1, and any gap above 0 costs success).
+    Technique levels cap at 40, so a difficulty of 40+ can never be 100%."""
+    from planner.save_reader import technique_xp_for_level
+    techs = profile.get("techniques", {}) if profile else {}
+    by_id = {r["action_id"]: r for r in rows}
+    out = []
+    for tech in ("Climbing", "Jumping", "Evading", "Balancing", "Rappelling"):
+        level = techs.get(tech, {}).get("level", 1)
+        xp_now = techs.get(tech, {}).get("xp", 0.0)
+        # Best place to train it that you can run now
+        key = f"{tech}_xp_per_hr"
+        trainers = [r for r in rows if r["skill"] == "Agility" and r["unlock"] == "ok" and r["extra"].get(key)]
+        best = max(trainers, key=lambda r: r["extra"][key], default=None)
+        # Level needed for each path's obstacles of this technique to hit 100%
+        needs = {}
+        for a in gd.actions:
+            if a["skill_id"] != "Agility":
+                continue
+            diffs = [o["Difficulty"] for o in a["raw"]["Obstacles"] if strip(o.get("Technique")) == tech]
+            if not diffs:
+                continue
+            need = max(diffs) + 1
+            if need > level and need <= 40:
+                r = by_id.get(a["action_id"])
+                needs.setdefault(need, []).append(a["name"] + ("" if r and r["unlock"] == "ok" else " (locked)"))
+        steps = []
+        for need in sorted(needs)[:4]:
+            xp_left = max(0.0, technique_xp_for_level(need) - xp_now)
+            hrs = xp_left / best["extra"][key] if best else None
+            steps.append({"level": need, "opens": needs[need], "xp_left": xp_left, "hours": hrs})
+        out.append({"technique": tech, "level": level, "xp": xp_now,
+                    "best_name": best["name"] if best else None,
+                    "best_xp_hr": best["extra"][key] if best else 0,
+                    "steps": steps})
+    return out
+
+
+# ---------------------------------------------------------------------
+# 7. Ranching: animal comparison and your ranch
+# ---------------------------------------------------------------------
+
+def ranch_animals(gd, profile, rank_overrides=None, settings=None):
+    """Every Ranching animal with the habits in `settings` (treats: 'all' /
+    'bank' / 'none', petted: bool, pack: None = full enclosure or a number).
+    Rates are per animal per hour, averaged over its life, plus what a full
+    enclosure of them gives."""
+    active = active_bonuses(gd, profile, rank_overrides) if profile else []
+    out = []
+    for a in gd.actions:
+        if a["skill_id"] != "Ranching":
+            continue
+        habits = ranch_habits(a["raw"], profile, settings)
+        mods, used, skipped = mods_for_action(a, active)
+        r = m.ranching(a["raw"], mods, habits)
+        if profile:
+            unlock, missing = check_requirements(a, profile, gd, rank_overrides, short=True)
+        else:
+            unlock, missing = "ok", []
+        limit = habits["enclosure_limit"]
+        out.append({"action_id": a["action_id"], "animal": a["game_id"], "name": a["name"],
+                    "level_req": a["level_req"], "unlock": unlock, "missing": missing,
+                    "xp_hr": r["xp"], "gp_hr": _value(gd, r), "inputs": r["inputs"], "outputs": r["outputs"],
+                    "happiness": r["extra"]["happiness"], "lifespan_hrs": r["extra"]["lifespan_hrs"],
+                    "child_hrs": r["extra"]["child_hrs"], "enclosure_limit": limit,
+                    "full_xp_hr": r["xp"] * habits["pack"], "full_gp_hr": _value(gd, r) * habits["pack"],
+                    "pack": habits["pack"], "bonuses_used": used})
+    return out
+
+
+def my_ranch(gd, profile, rank_overrides=None):
+    """Your ranch right now, from the save: per enclosure what it makes each
+    hour, how happy the animals are, food and upkeep warnings."""
+    if not profile or not profile.get("ranch"):
+        return None
+    active = active_bonuses(gd, profile, rank_overrides)
+    actions = {a["game_id"]: a for a in gd.actions if a["skill_id"] == "Ranching"}
+    mods_cache = {}
+    enclosure_names, enclosure_limits = {}, {}
+    for a in actions.values():
+        for e in a["raw"].get("Enclosures", []):
+            enclosure_names[e["Id"]] = e["Name"]
+            enclosure_limits[e["Id"]] = e["Limit"]
+
+    def mods_of(animal):
+        if animal not in mods_cache:
+            mods_cache[animal] = mods_for_action(actions[animal], active)[0]
+        return mods_cache[animal]
+
+    any_mods = mods_of(next(iter(actions))) if actions else Mods()
+    # Upkeep: each enclosure loses 1% every maintenance interval (base 1 hr),
+    # unless EnclosureMaintenanceSkipChance skips it. Below 75% happiness drops.
+    upkeep_ms = math.floor((3_600_000 + any_mods["FlatMaintenanceInterval"]) * (1 + any_mods["PercentMaintenanceInterval"]))
+    loss_per_hr = 0.01 * 3_600_000 / upkeep_ms * (1 - min(1.0, any_mods["EnclosureMaintenanceSkipChance"]))
+
+    lands, food_total, totals = [], {}, {"xp_hr": 0.0, "gp_hr": 0.0}
+    for land in profile["ranch"]:
+        if not land["bought"] or not land["enclosure"]:
+            lands.append({"land": land["land"], "bought": land["bought"], "enclosure": None})
+            continue
+        groups = {}
+        for an in land["animals"]:
+            if an["animal"] not in actions:
+                continue
+            raw = actions[an["animal"]]["raw"]
+            now = m.ranch_animal_now(raw, mods_of(an["animal"]), an)
+            g = groups.setdefault(an["animal"], {"animal": actions[an["animal"]]["name"], "count": 0, "xp_hr": 0.0,
+                                                 "products": {}, "food": {}, "happiness": [], "children": 0,
+                                                 "life_hrs": [], "treats_given": False, "wants_pets": 0})
+            g["count"] += 1
+            g["xp_hr"] += now["xp_hr"]
+            g["happiness"].append(now["happiness"])
+            g["children"] += an["variant"] == strip(raw.get("BaseVariant"))
+            g["life_hrs"].append(an["life_min_left"] / 60)
+            g["treats_given"] |= any(an["treats"].values())
+            g["wants_pets"] += an["wants_pets"]
+            for item, q in now["products"]:
+                g["products"][item] = g["products"].get(item, 0) + q
+            for item, q in now["food"]:
+                g["food"][item] = g["food"].get(item, 0) + q
+                food_total[item] = food_total.get(item, 0) + q
+        gp = 0.0
+        for g in groups.values():
+            g["happiness"] = sum(g["happiness"]) / len(g["happiness"])
+            g["soonest_death_hrs"] = min(g["life_hrs"])
+            sell = lambda i: (gd.items.get(i) or {}).get("sell_gp", 0)  # noqa: E731
+            g["gp_hr"] = sum(q * sell(i) for i, q in g["products"].items()) - sum(q * sell(i) for i, q in g["food"].items())
+            gp += g["gp_hr"]
+            totals["xp_hr"] += g["xp_hr"]
+        totals["gp_hr"] += gp
+        maint = land["maintenance"] or 0
+        hrs_to_75 = max(0.0, (maint - 0.75) / loss_per_hr) if loss_per_hr else None
+        lands.append({"land": land["land"], "bought": True, "enclosure": enclosure_names.get(land["enclosure"], land["enclosure"]),
+                      "limit": enclosure_limits.get(land["enclosure"]), "maintenance": maint,
+                      "hrs_to_75": hrs_to_75, "groups": list(groups.values()),
+                      "animals": sum(g["count"] for g in groups.values())})
+    bank = profile.get("bank", {})
+    food = [{"item": i, "per_hr": q, "have": bank.get(i, 0),
+             "hours_left": bank.get(i, 0) / q if q else None} for i, q in food_total.items()]
+    return {"lands": lands, "food": food, "totals": totals, "loss_per_hr": loss_per_hr}

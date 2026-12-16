@@ -6,7 +6,7 @@ string). It's read in memory for their session only and never stored.
 Then they can correct their Mastery Guild ranks if our estimate is off.
 
 Run locally (PowerShell, project folder, venv active):
-    streamlit run app/streamlit_app.py
+    streamlit run app\Home.py
 """
 import pandas as pd
 import streamlit as st
