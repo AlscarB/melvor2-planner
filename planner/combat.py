@@ -46,6 +46,13 @@ SLOT_TYPE = {"RingSlot1": "Ring", "RingSlot2": "Ring"}     # every other slot ty
 # Small helpers
 # ---------------------------------------------------------------------
 
+def avg_qty(e):
+    """Average quantity of a drop entry: (min + max) / 2, or a fixed 'Quantity'."""
+    if "MinQuantity" in e:
+        return (e["MinQuantity"] + e.get("MaxQuantity", e["MinQuantity"])) / 2
+    return e.get("Quantity", 1)
+
+
 def display(raw):
     """A record's display name: plain text, or the 'Singular' form."""
     n = (raw or {}).get("DisplayName")
@@ -205,6 +212,7 @@ class Fighter:
     armour: float = 0.0
     ward: float = 0.0
     darkness: int = 0                # 0..20, -5% accuracy and evasion each
+    enemy_id: str = ""               # enemies only: to look up their special attacks
     crit_chance: float = 0.0
     crit_mult: float = 1.5
 
@@ -293,7 +301,7 @@ def build_enemy(cd, enemy_id):
                    style=strip(cd.stances[st0]["CombatStyle"]), stance=st0,
                    element=strip(e.get("Element")) or "Neutral",
                    interval=stats.get("AttackInterval", 3000), max_hp=levels.get("Hitpoints", 1) * 10,
-                   armour=stats.get("Armour", 0), ward=stats.get("MaximumWard", 0)), stances
+                   armour=stats.get("Armour", 0), ward=stats.get("MaximumWard", 0), enemy_id=enemy_id), stances
 
 
 # ---------------------------------------------------------------------
@@ -381,6 +389,95 @@ def avg_damage(mn, mx, mult, armour=0.0, crit_chance=0.0, crit_mult=1.5):
 
 
 # ---------------------------------------------------------------------
+# What an enemy does to you each turn (normal + special attacks)
+# ---------------------------------------------------------------------
+
+def _hit_damage(formula, avg_normal, max_normal, max_hp):
+    """One damage entry of an attack hit -> (average, biggest) before your
+    resistance. Entities/Combat/*DamageFormula.cs:
+      NormalDamage x%     a normal damage roll times x
+      MaxHit x%           x of the attacker's max hit, every time
+      CurrentHitpoints x% x of your current HP (counted at half your max HP on average)"""
+    t, pct = strip(formula["Type"]), (formula.get("Data") or {}).get("Percent", 1.0)
+    if t == "MaxHit":
+        return max_normal * pct, max_normal * pct
+    if t == "CurrentHitpoints":
+        return max_hp * 0.5 * pct, max_hp * pct
+    return avg_normal * pct, max_normal * pct
+
+
+def enemy_attacks(cd, player, enemy, enemy_stances):
+    """Expected damage you take per enemy turn, the biggest single turn
+    (all of one attack's hits landing at max), damage over time, and turns
+    you lose to stuns. Each special attack has its own chance to be used;
+    the normal attack is used the rest of the time."""
+    raw = cd.enemies.get(enemy.enemy_id, {})
+    specials = [(cd.attacks.get(strip(a["Attack"])), a["Chance"]) for a in raw.get("Attacks") or []]
+    specials = [(a, c) for a, c in specials if a]
+    normal_share = max(0.0, 1 - sum(c for _, c in specials))
+    tot_w = sum(w for _, w in enemy_stances) or 1
+    out = {"per_turn": 0.0, "burst": 0, "hit_chance": 0.0, "dot_per_turn": 0.0,
+           "stun_ms_per_turn": 0.0, "unmodelled": set()}
+    sit = Situation(style=player.style, stance=player.stance, element=player.element)
+    for est, w in enemy_stances:
+        share_st = w / tot_w
+        ef = Fighter(**{**enemy.__dict__, "stance": est, "style": strip(cd.stances[est]["CombatStyle"])})
+        e_hit = hit_chance(accuracy(cd, ef, est), evasion(cd, player, est))
+        e_max = max_hit(cd, ef, player=False)
+        tri = sum(m["value"] for m in cd.triangle.get((player.style, ef.style), []) if m["stat"] == "ResistanceCombatTriangle")
+        mult = (1 - resistance(cd, player, enemy.power, tri)) * (1 + total(player.mods, "PercentDamageTaken", sit))
+        avg_norm = (1 + e_max) / 2
+        out["hit_chance"] += share_st * e_hit
+        # normal attack: one avoidable hit
+        normal_avg = e_hit * avg_damage(1, e_max, mult, player.armour)
+        out["per_turn"] += share_st * normal_share * normal_avg
+        out["burst"] = max(out["burst"], max(1, int(e_max * mult - player.armour)))
+        for atk, chance in specials:
+            avoidable = atk.get("IsAvoidable", True)
+            land = e_hit if avoidable else 1.0
+            turn_avg, turn_max = 0.0, 0.0
+            landed_hits = 0.0
+            for h in atk.get("Hits") or []:
+                n = h.get("Count", 1)
+                a_sum = m_sum = 0.0
+                for d in h.get("Damage") or []:
+                    if d.get("Character") != "Attacker" and strip(d["Formula"]["Type"]) != "CurrentHitpoints":
+                        continue
+                    a, mx_ = _hit_damage(d["Formula"], avg_norm, e_max, player.max_hp)
+                    a_sum += a
+                    m_sum += mx_
+                if a_sum or m_sum:
+                    turn_avg += n * land * max(1.0, a_sum * mult - player.armour)
+                    turn_max += n * max(1.0, m_sum * mult - player.armour)
+                landed_hits += n * land
+            out["per_turn"] += share_st * chance * turn_avg
+            out["burst"] = max(out["burst"], int(turn_max))
+            # on-hit effects: damage over time and stuns
+            for eff in atk.get("OnHitEffects") or []:
+                etype = strip(eff["Effect"]["Type"])
+                edata = eff["Effect"].get("Data") or {}
+                p_eff = eff.get("Chance", 1.0) * landed_hits * share_st * chance
+                if eff.get("AppliesTo", "Target") != "Target":
+                    continue
+                if etype == "DamageOverTime":
+                    rec = cd.gd.combat.get("DamageOverTimeEffect", {}).get(strip(edata.get("Effect")), {})
+                    per = rec.get("DamagePerProc") or {}
+                    a, _ = _hit_damage(per.get("Formula") or {"Type": "MaxHit", "Data": {"Percent": 0}},
+                                       avg_norm, e_max, player.max_hp)
+                    dot = a * rec.get("ProcCount", 0)
+                    out["per_turn"] += p_eff * dot
+                    out["dot_per_turn"] += p_eff * dot
+                elif etype == "Stun":
+                    rec = cd.gd.combat.get("StunEffect", {}).get(strip(edata.get("Effect")), {})
+                    turns = rec.get("DefaultTurns", 1)
+                    out["stun_ms_per_turn"] += p_eff * turns * player.interval
+                else:
+                    out["unmodelled"].add(etype)
+    out["unmodelled"] = sorted(out["unmodelled"])
+    return out
+
+
+# ---------------------------------------------------------------------
 # One fight: you vs an enemy
 # ---------------------------------------------------------------------
 
@@ -417,24 +514,16 @@ def fight(cd, player, enemy, enemy_stances, spawn_ms=SPAWN_MS, xp_mods=None):
     cycle_ms = kill_ms + spawn_ms
     kills_hr = 3_600_000 / cycle_ms if cycle_ms else 0
 
-    # ---- It hitting you (normal attacks; specials flagged separately)
-    tot_w = sum(w for _, w in enemy_stances) or 1
-    taken_per_ms, worst_max, e_hit_avg = 0.0, 0, 0.0
-    for est, w in enemy_stances:
-        ef = Fighter(**{**enemy.__dict__, "stance": est, "style": strip(cd.stances[est]["CombatStyle"])})
-        e_acc = accuracy(cd, ef, est)
-        p_eva = evasion(cd, player, est)
-        e_hit = hit_chance(e_acc, p_eva)
-        e_max = max_hit(cd, ef, player=False)
-        tri = sum(m["value"] for m in cd.triangle.get((player.style, ef.style), []) if m["stat"] == "ResistanceCombatTriangle")
-        p_res = resistance(cd, player, enemy.power, tri)
-        sit = Situation(style=player.style, stance=player.stance, element=player.element)
-        dmg_mult = (1 - p_res) * (1 + total(player.mods, "PercentDamageTaken", sit))
-        e_avg = avg_damage(1, e_max, dmg_mult, player.armour)
-        taken_per_ms += (w / tot_w) * e_hit * e_avg / enemy.interval
-        worst_max = max(worst_max, max(1, int(e_max * dmg_mult - player.armour)))
-        e_hit_avg += (w / tot_w) * e_hit
-    taken_hr = taken_per_ms * kill_ms * kills_hr          # only while it's alive
+    # ---- It hitting you: normal attack + special attacks + their effects
+    enemy_side = enemy_attacks(cd, player, enemy, enemy_stances)
+    # Stuns: you lose turns, so kills take longer (time lost per ms of fighting)
+    stun_rate = min(0.9, enemy_side["stun_ms_per_turn"] / enemy.interval)
+    kill_ms = kill_ms / (1 - stun_rate)
+    cycle_ms = kill_ms + spawn_ms
+    kills_hr = 3_600_000 / cycle_ms if cycle_ms else 0
+    taken_hr = enemy_side["per_turn"] / enemy.interval * kill_ms * kills_hr     # only while it's alive
+    worst_max = enemy_side["burst"]
+    e_hit_avg = enemy_side["hit_chance"]
 
     # ---- XP: per point of damage, split by your stance
     xp_mods = xp_mods or {}
@@ -447,7 +536,9 @@ def fight(cd, player, enemy, enemy_stances, spawn_ms=SPAWN_MS, xp_mods=None):
             "resistance": res, "avg_hit": per_hit, "kill_s": kill_ms / 1000, "kills_hr": kills_hr,
             "xp_hr": xp, "combat_xp_hr": sum(v for k, v in xp.items() if k != "Hitpoints"),
             "taken_hr": taken_hr, "enemy_max_hit": worst_max, "enemy_hit_chance": e_hit_avg,
-            "player_max_hp": player.max_hp, "attacks_hr": attacks * kills_hr}
+            "player_max_hp": player.max_hp, "attacks_hr": attacks * kills_hr,
+            "unmodelled_effects": enemy_side["unmodelled"], "dot_hr": enemy_side["dot_per_turn"] / enemy.interval
+            * kill_ms * kills_hr, "stun_share": stun_rate}
 
 
 def danger(result):
@@ -465,21 +556,44 @@ def danger(result):
     return "Too risky"
 
 
+def food_plan(cd, profile, taken_hr, mods=()):
+    """Your best food in the bank: how many you'd eat per hour and how long
+    your stack lasts. Healing = BaseHealing x (1 + %) + flat
+    (Components/CombatFood/CombatFoodStats.cs)."""
+    if not profile:
+        return None
+    sit = Situation()
+    pct, flat = total(mods, "PercentHealing", sit), total(mods, "FlatHealing", sit)
+    best = None
+    for fid, raw in cd.gd.combat.get("Food", {}).items():
+        have = profile.get("bank", {}).get(fid, 0)
+        if have <= 0:
+            continue
+        heal = max(1, int(raw["Capabilities"]["MelvorBase:Food"]["BaseHealing"] * (1 + pct) + flat))
+        if best is None or heal > best["heal"]:
+            best = {"food": fid, "heal": heal, "have": have}
+    if not best:
+        return None
+    best["per_hr"] = taken_hr / best["heal"]
+    best["lasts_hr"] = best["have"] / best["per_hr"] if best["per_hr"] else None
+    return best
+
+
 def loot_per_kill(cd, gd, enemy_id):
     """Expected items and coins from one kill (fixed drops + weighted tables)."""
     drops = cd.enemies[enemy_id].get("Drops") or {}
     items = {}
     for d in drops.get("FixedItems") or []:
         i = strip(d["Item"])
-        items[i] = items.get(i, 0) + (d["MinQuantity"] + d["MaxQuantity"]) / 2
+        items[i] = items.get(i, 0) + avg_qty(d)
     for table in drops.get("ItemTables") or []:
         tw = sum(e["Weight"] for e in table["Table"]) or 1
         for e in table["Table"]:
             i = strip(e["Item"])
-            items[i] = items.get(i, 0) + table["Chance"] * e["Weight"] / tw * (e["MinQuantity"] + e["MaxQuantity"]) / 2
-    coins = sum((c["MinQuantity"] + c["MaxQuantity"]) / 2 for c in drops.get("FixedCurrencies") or []
+            items[i] = items.get(i, 0) + table["Chance"] * e["Weight"] / tw * avg_qty(e)
+    coins = sum(avg_qty(c) for c in drops.get("FixedCurrencies") or []
                 if strip(c["Currency"]) == "GoldPieces")
-    value = coins + sum(q * (gd.items.get(i) or {}).get("sell_gp", 0) for i, q in items.items())
+    value = coins + sum(q * chest_value(gd, i) for i, q in items.items())
     return items, coins, value
 
 
@@ -506,7 +620,7 @@ def profile_mods(gd, profile, rank_overrides=None):
             ctx = {k: v for k, v in (b["ctx_json"] or {}).items() if isinstance(v, str)}
             mods.append({"stat": b["stat_name"], "type": b["stats_type"], "value": b["value"] * mult,
                          "ctx": ctx, "source": label})
-    for skill in COMBAT_SKILLS:
+    for skill in COMBAT_SKILLS + ("Slayer",):
         fake = {"skill_id": skill, "raw": {}, "game_id": "", "action_id": ""}
         m, _, _ = be.mods_for_action(fake, be.active_bonuses(gd, profile, rank_overrides))
         xp[skill] = m["PercentXPGained"]
@@ -606,8 +720,10 @@ def prayer_options(cd, profile):
 # Ranking enemies, gear and prayers
 # =====================================================================
 
-def evaluate(cd, levels, loadout, stance, spell, prayers, extra_mods, xp_mods, enemy_ids, gd=None):
-    """Average combat XP/hr over these enemies (and the per-enemy results)."""
+def evaluate(cd, levels, loadout, stance, spell, prayers, extra_mods, xp_mods, enemy_ids, gd=None, train=None):
+    """Average XP/hr over these enemies (and the per-enemy results).
+    train = one skill (e.g. 'Defence') to count only its XP; None = all
+    combat skills (Hitpoints XP isn't counted either way)."""
     out = []
     for eid in enemy_ids:
         dark = max((cd.areas[a].get("Darkness") or 0) for a in cd.enemy_areas.get(eid, [])) \
@@ -615,16 +731,24 @@ def evaluate(cd, levels, loadout, stance, spell, prayers, extra_mods, xp_mods, e
         pl, _ = build_player(cd, levels, loadout, stance, spell, prayers, extra_mods, dark)
         en, est = build_enemy(cd, eid)
         out.append(fight(cd, pl, en, est, xp_mods=xp_mods))
-    score = sum(r["combat_xp_hr"] for r in out) / len(out) if out else 0
+    key = (lambda r: r["xp_hr"].get(train, 0)) if train else (lambda r: r["combat_xp_hr"])
+    score = sum(key(r) for r in out) / len(out) if out else 0
     taken = sum(r["taken_hr"] for r in out) / len(out) if out else 0
     return score, taken, out
 
 
+def stance_trains(cd, stance):
+    """Skills a stance gives XP to (not Hitpoints, which every stance trains)."""
+    return [strip(g["Component"]["Entity"]) for g in cd.stances[stance].get("ExperienceGain") or []
+            if strip(g["Component"]["Entity"]) != "Hitpoints"]
+
+
 def optimise(cd, profile, style, enemy_ids, goal="xp", prayers=(), extra_mods=(), xp_mods=None,
-             passes=2, progress=None):
+             passes=2, progress=None, train=None):
     """Best gear you own for `style` against `enemy_ids`.
     goal 'xp'   = most combat XP per hour (fastest kills)
     goal 'tank' = least damage taken per hour (XP breaks ties)
+    train       = only count XP for this skill (and only use stances that train it)
     Method: for every weapon you own of that style (with the right ammo or
     best spells), fill the other slots one at a time with whatever scores
     best, then repeat the whole pass so slots can react to each other."""
@@ -638,7 +762,7 @@ def optimise(cd, profile, style, enemy_ids, goal="xp", prayers=(), extra_mods=()
     usable_slots = open_slots(cd, profile)
 
     def score(lo, stance, spell):
-        s, taken, _ = evaluate(cd, levels, lo, stance, spell, prayers, extra_mods, xp_mods, enemy_ids)
+        s, taken, _ = evaluate(cd, levels, lo, stance, spell, prayers, extra_mods, xp_mods, enemy_ids, train=train)
         return (s, -taken) if goal == "xp" else (-taken, s)
 
     best = None
@@ -660,6 +784,10 @@ def optimise(cd, profile, style, enemy_ids, goal="xp", prayers=(), extra_mods=()
         if style == "Magic" and not spell_opts:
             continue
         stances = cd.weapon_stances(weapon)
+        if train:
+            stances = [st for st in stances if train in stance_trains(cd, st)]
+            if not stances:
+                continue                                   # this weapon can't train that skill
         for ammo in ammo_opts:
             for spell in spell_opts:
                 lo = {"Weapon": weapon}
@@ -768,3 +896,170 @@ def enemy_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra_
                      "has_passives": bool(e.get("Passives")), "darkness": dark,
                      "enemy_style": en.style})
     return rows
+
+
+
+# =====================================================================
+# Slayer
+# =====================================================================
+
+def slayer_per_kill(hp):
+    """Components/SlayerTasks/SlayerTasksStats.cs: what each kill ON TASK gives.
+      Slayer XP = enemy HP / 8 + 4
+      coins     = 0.1 x HP ^ 1.15 (at least 1)"""
+    return hp / 8 + 4, max(1, int(0.1 * hp ** 1.15))
+
+
+def slayer_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra_mods=(), xp_mods=None):
+    """Every Slayer Master: can you use them, what they can assign (from
+    their areas, minus your blocks), and per task: kills, time, coins and
+    Slayer XP with this setup. Tasks are picked evenly from that list;
+    length = random between the base and base + 3 x your Slayer level."""
+    from planner.bonus_engine import condition_met
+    xp_mods = xp_mods or {}
+    slayer_lvl = (profile or {}).get("skills", {}).get("Slayer", {}).get("level", 1)
+    saved = (profile or {}).get("slayer", {})
+    fights = {r["enemy"]: r for r in enemy_table(cd, gd, profile, loadout, stance, spell, prayers,
+                                                extra_mods, xp_mods, only_open=False)}
+    masters = []
+    for mid, m in cd.gd.combat.get("SlayerMaster", {}).items():
+        unlocked = not profile or all(condition_met(strip(q["Type"]), q.get("Data") or {}, profile, gd) is not False
+                                      for q in m.get("UnlockRequirements") or [])
+        blocked = set(saved.get(mid, {}).get("blocked", []))
+        enemies = []
+        for a in m.get("Areas") or []:
+            for e in cd.areas.get(strip(a), {}).get("Enemies") or []:
+                eid = strip(e)
+                if eid not in blocked and eid in fights and eid not in [x["enemy"] for x in enemies]:
+                    enemies.append(fights[eid])
+        lo_len = m["BaseTaskLength"]
+        hi_len = m["BaseTaskLength"] + 3 * slayer_lvl
+        avg_len = (lo_len + hi_len) / 2
+        rows = []
+        for f in enemies:
+            sxp, coins = slayer_per_kill(f["hp"])
+            sxp *= 1 + xp_mods.get("Slayer", 0)
+            hrs = avg_len / f["kills_hr"] if f["kills_hr"] else None
+            rows.append({**f, "slayer_xp_hr": sxp * f["kills_hr"], "coins_hr": coins * f["kills_hr"],
+                         "coins_per_task": coins * avg_len, "task_hrs": hrs})
+        n = len(rows) or 1
+        cur = saved.get(mid, {})
+        current = None
+        if cur.get("task"):
+            f = fights.get(cur["task"])
+            left = max(0, cur["length"] - cur["progress"])
+            sxp, coins = slayer_per_kill(f["hp"]) if f else (0, 0)
+            current = {"enemy": cur["task"], "name": f["name"] if f else cur["task"], "progress": cur["progress"],
+                       "length": cur["length"], "left": left,
+                       "hrs_left": left / f["kills_hr"] if f and f["kills_hr"] else None,
+                       "coins_left": coins * left, "danger": f["danger"] if f else "?"}
+        masters.append({"master": mid, "name": display(m), "unlocked": unlocked, "rows": rows,
+                        "task_len": (lo_len, hi_len), "current": current,
+                        "avg_task_hrs": sum(r["task_hrs"] or 0 for r in rows) / n,
+                        "avg_coins_task": sum(r["coins_per_task"] for r in rows) / n,
+                        "avg_slayer_xp_hr": sum(r["slayer_xp_hr"] for r in rows) / n,
+                        "risky": sum(1 for r in rows if r["danger"] == "Too risky"),
+                        "reroll_cost": (m.get("RerollCost") or {}).get("Quantity", 0)})
+    return masters
+
+
+# =====================================================================
+# Dungeons
+# =====================================================================
+
+def dungeon_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra_mods=(), xp_mods=None):
+    """Every dungeon: one full run = every enemy in order (a 3 s gap
+    between them). Enemies don't drop loot in dungeons, you get the
+    dungeon's rewards at the end. Danger = the worst enemy inside, plus
+    the total damage you take in one run (you can still eat)."""
+    from planner.bonus_engine import condition_met
+    levels = player_levels(profile)
+    out = []
+    for did, d in cd.gd.combat.get("Dungeon", {}).items():
+        reqs = (d.get("UnlockRequirements") or [])
+        unlocked = not profile or all(condition_met(strip(q["Type"]), q.get("Data") or {}, profile, gd) is not False
+                                      for q in reqs)
+        blocked_by = []
+        if profile:
+            from planner.bonus_engine import _describe
+            blocked_by = [_describe(strip(q["Type"]), q.get("Data") or {}) for q in reqs
+                          if condition_met(strip(q["Type"]), q.get("Data") or {}, profile, gd) is False]
+        dark = d.get("Darkness") or 0
+        run_ms, xp, taken, kills = 0.0, {}, 0.0, 0
+        worst, worst_name, unmodelled, enemies = "Safe", "", set(), []
+        order = {"Safe": 0, "Needs food": 1, "Too risky": 2}
+        ok = True
+        for group in d.get("Enemies") or []:
+            tw = sum(e["Weight"] for e in group["Enemies"]) or 1
+            for e in group["Enemies"]:
+                eid = strip(e["Enemy"])
+                if eid not in cd.enemies:
+                    continue
+                share = group["Count"] * e["Weight"] / tw
+                pl, _ = build_player(cd, levels, loadout, stance, spell, prayers, extra_mods, dark)
+                en, est = build_enemy(cd, eid)
+                f = fight(cd, pl, en, est, xp_mods=xp_mods)
+                if not f["kills_hr"] or f["kill_s"] > 3600:
+                    ok = False
+                per_kill_ms = 3_600_000 / f["kills_hr"] if f["kills_hr"] else 0
+                run_ms += share * per_kill_ms
+                for k, v in f["xp_hr"].items():
+                    xp[k] = xp.get(k, 0) + share * (v / f["kills_hr"] if f["kills_hr"] else 0)
+                taken += share * (f["taken_hr"] / f["kills_hr"] if f["kills_hr"] else 0)
+                kills += share
+                dg = danger(f)
+                if order[dg] > order[worst]:
+                    worst, worst_name = dg, display(cd.enemies[eid])
+                unmodelled |= set(f["unmodelled_effects"])
+                enemies.append({"name": display(cd.enemies[eid]), "count": share, "hp": en.max_hp,
+                                "kill_s": f["kill_s"], "danger": dg, "max_hit": f["enemy_max_hit"]})
+        items, coins, value = _rewards(gd, d.get("Rewards") or {})
+        runs_hr = 3_600_000 / run_ms if run_ms and ok else 0
+        out.append({"dungeon": did, "name": display(d), "unlocked": unlocked, "blocked_by": blocked_by,
+                    "run_min": run_ms / 60000 if ok else None, "runs_hr": runs_hr,
+                    "combat_xp_hr": sum(v for k, v in xp.items() if k != "Hitpoints") * runs_hr,
+                    "hp_xp_hr": xp.get("Hitpoints", 0) * runs_hr, "gp_per_run": value, "gp_hr": value * runs_hr,
+                    "rewards": items, "coins": coins, "taken_per_run": taken,
+                    "player_max_hp": build_player(cd, levels, loadout, stance, spell, prayers, extra_mods)[0].max_hp,
+                    "worst": worst, "worst_enemy": worst_name, "enemies": enemies, "kills": kills,
+                    "darkness": dark, "unmodelled": sorted(unmodelled)})
+    return out
+
+
+def chest_value(gd, item_id, depth=0):
+    """What an openable item (dungeon chest) is worth on average: its drop
+    table (one weighted roll) + always-drops, at bank sell prices. Falls back
+    to its own sell price for anything that isn't openable."""
+    raw = gd.combat.get("Equipment", {}).get(item_id) or _openables(gd).get(item_id)
+    op = ((raw or {}).get("Capabilities") or {}).get("MelvorBase:Openable")
+    if not op or depth > 2:
+        return (gd.items.get(item_id) or {}).get("sell_gp", 0)
+    v = 0.0
+    tw = sum(e["Weight"] for e in op.get("DropTable") or []) or 1
+    for e in op.get("DropTable") or []:
+        v += e["Weight"] / tw * avg_qty(e) * chest_value(gd, strip(e["Item"]), depth + 1)
+    for e in op.get("AlwaysDrops") or []:
+        v += avg_qty(e) * chest_value(gd, strip(e["Item"]), depth + 1)
+    return v
+
+
+def _openables(gd):
+    return gd.combat.get("Openable", {})
+
+
+def _rewards(gd, drops):
+    """Expected items + coins from a drops block (same shape as enemy drops).
+    Chests are valued by what's inside them."""
+    items = {}
+    for d in drops.get("FixedItems") or []:
+        i = strip(d["Item"])
+        items[i] = items.get(i, 0) + avg_qty(d)
+    for table in drops.get("ItemTables") or []:
+        tw = sum(e["Weight"] for e in table["Table"]) or 1
+        for e in table["Table"]:
+            i = strip(e["Item"])
+            items[i] = items.get(i, 0) + table["Chance"] * e["Weight"] / tw * avg_qty(e)
+    coins = sum(avg_qty(c) for c in drops.get("FixedCurrencies") or []
+                if strip(c["Currency"]) == "GoldPieces")
+    value = coins + sum(q * chest_value(gd, i) for i, q in items.items())
+    return items, coins, value

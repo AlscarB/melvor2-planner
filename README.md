@@ -50,7 +50,7 @@ extract your own copy (steps below).
 | Agility (laps with restarts, technique levels, shortcuts) and Hunting (survey, track, trap, journal levels) | Done (batch 4) |
 | Ranch planner: animals compared per full enclosure, your ranch's output, food and upkeep from the save | Done (batch 5) |
 | Combat: gear optimiser (from your bank), best enemies for XP/GP with danger rating, prayer ranking | Done (batch 6) |
-| Combat extras: special attacks, Slayer, dungeons, food | Later batch |
+| Combat extras: special attacks and effects, food per hour, Slayer masters and tasks, dungeons | Done (batch 7) |
 | Website (Streamlit): rates, action detail, item sources, Astrology advisor | Done (batch 3) |
 
 ## Setup (Windows, PowerShell)

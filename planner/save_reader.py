@@ -460,6 +460,31 @@ def parse_ranch(r: Reader):
     return lands
 
 
+def parse_slayer_tasks(r: Reader):
+    """Components/SlayerTasks: SlayerTasksComponent.cs -> ActiveSlayerMaster.cs.
+    count, then per master: id + region:
+      has task (bool) [+ enemy id], task length, progress, extended, auto slayer,
+      block slots: count, then (slot name + region: unlocked, has block [+ enemy])"""
+    out = {}
+    for _ in range(r.int32()):
+        master = r.id()
+        reg = r.region()
+        task = reg.id() if reg.bool() else None
+        rec = {"task": task, "length": reg.int32(), "progress": reg.int32(),
+               "extended": reg.bool(), "auto": reg.bool(), "blocked": []}
+        try:
+            for _ in range(reg.int32()):
+                reg.string()
+                slot = reg.region()
+                slot.bool()
+                if slot.bool():
+                    rec["blocked"].append(slot.id())
+        except Exception:  # noqa: BLE001 - blocks are a nice-to-have
+            pass
+        out[master] = rec
+    return out
+
+
 def xp_to_level(xp: float) -> int:
     for level in range(1, 120):
         if xp < _XP_TABLE[level]:
@@ -496,7 +521,7 @@ def read_save_bytes(raw: bytes) -> dict:
                "astrology": {}, "shop": {}, "quests": {}, "equipment": {},
                "bank": {}, "wallet": {}, "value_stats": {}, "item_stats": {},
                "techniques": {}, "agility_shortcuts": set(), "hunting_journal": {},
-               "hunting_settings": {}, "ranch": [], "errors": safe.errors}
+               "hunting_settings": {}, "ranch": [], "slayer": {}, "errors": safe.errors}
 
     for name, reg in modules.items():
         # A module's parts are named chunks. Some modules end with an extra
@@ -541,6 +566,8 @@ def read_save_bytes(raw: bytes) -> dict:
             if "Action" in parts:
                 profile["hunting_settings"] = safe(
                     lambda p=parts: parse_hunting_animals(p["Action"], list(profile["hunting_journal"])), {})
+        if name == "Slayer" and "Tasks" in parts:
+            profile["slayer"] = safe(lambda p=parts: parse_slayer_tasks(p["Tasks"]), {})
         if name == "Ranching" and "Passive" in parts:
             profile["ranch"] = safe(lambda p=parts: parse_ranch(p["Passive"]), [])
         if name == "Bank":

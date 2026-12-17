@@ -50,6 +50,14 @@ def condition_met(t, check, profile, gd=None, rank_overrides=None):
     if t == "Level":
         target = strip(check["Component"]["Entity"])
         return profile["skills"].get(target, {}).get("level", 1) >= check["Level"]
+    if t == "QuestStepActive" or t == "QuestTaskGoalActive":
+        # The save says if a quest is in progress, not which step: in progress
+        # counts as "maybe" (None); not started or finished means no.
+        state = profile.get("quests", {}).get(strip(check.get("Quest")), "Unstarted")
+        return None if state == "InProgress" else False
+    if t == "EquipmentItemEquipped":
+        item = strip(check.get("Item"))
+        return any(v.get("item") == item for v in profile.get("equipment", {}).values())
     if t == "PetUnlocked":
         target = strip(check["Component"]["Entity"])
         return bool(profile["pets"].get(target, {}).get(strip(check["Pet"])))
@@ -346,6 +354,12 @@ def _describe(t, check):
         return f"Observe the {name(check.get('Event'))} Astrology event"
     if t == "HuntingAnimalSpecies":
         return f"Trap {check.get('Value', 1):,} {name(check.get('Species'))} in Hunting"
+    if t == "SlayerMasterStatistic":
+        return f"Complete {check.get('Value', 1):,} Slayer tasks from {name(check.get('Master'))}"
+    if t == "EquipmentItemEquipped":
+        return f"Wear a {name(check.get('Item'))}"
+    if t in ("QuestStepActive", "QuestTaskGoalActive"):
+        return f"Only during quest {strip(check.get('Quest'))} (step {check.get('Step', '?')})"
     if t == "EnemyStatistic":
         stat = strip(check.get("Statistic"))
         what = "Slayer task(s) on" if stat == "EnemyTasksCompleted" else "kill(s) of"
@@ -380,6 +394,12 @@ def _short(t, check, in_bank=False):
         return f"Event: {name(check.get('Event'))}"
     if t == "HuntingAnimalSpecies":
         return f"Trap: {name(check.get('Species'))}"
+    if t == "SlayerMasterStatistic":
+        return f"{check.get('Value', 1)} tasks: {name(check.get('Master'))}"
+    if t == "EquipmentItemEquipped":
+        return f"Wear: {name(check.get('Item'))}"
+    if t in ("QuestStepActive", "QuestTaskGoalActive"):
+        return f"Quest only: {strip(check.get('Quest'))}"
     if t == "EnemyStatistic":
         stat = strip(check.get("Statistic"))
         return f"{'Slayer task' if stat == 'EnemyTasksCompleted' else 'Kill'}: {name(check.get('Enemy'))}"

@@ -19,8 +19,8 @@ gd, _ = game_data()
 st.title("Combat")
 need_save_note()
 st.caption("Uses the game's own combat formulas (accuracy vs evasion, max hit, protection vs power, the "
-           "combat triangle, elements and darkness). Enemies' special attacks and effects like poison "
-           "aren't included yet, so treat danger as a lower bound for enemies marked with a ⚠.")
+           "combat triangle, elements and darkness), including enemies' special attacks, damage over time "
+           "and stuns. A few rarer effects (like curses) aren't counted: those enemies are marked †.")
 
 
 @st.cache_resource(show_spinner=False)
@@ -51,18 +51,22 @@ def name_of(item_id):
 
 
 def stance_name(s):
-    return cb.display(cd.stances[s])
+    """e.g. 'Block (Defence)' so you can see which skill a stance levels."""
+    return f"{cb.display(cd.stances[s])} ({', '.join(cb.stance_trains(cd, s))})"
 
 
 def describe(loadout, stance, spell, prayers=()):
     """Headline numbers for a setup (no particular enemy)."""
     pl, _ = cb.build_player(cd, levels, loadout, stance, spell, prayers, mods)
-    return {"Accuracy": cb.accuracy(cd, pl, stance), "Max hit": cb.max_hit(cd, pl),
+    # Max hit here is BEFORE the enemy's resistance; the game's combat screen
+    # shows it after (e.g. 75 x (1 - 3%) = 73 against a Hobgolbin)
+    return {"Accuracy": cb.accuracy(cd, pl, stance), "Max hit (before resistance)": cb.max_hit(cd, pl),
             "Attack speed": f"{pl.interval / 1000:.2f}s", "Max HP": pl.max_hp,
             "Protection": pl.protection, "Light": int(cb.total(pl.mods, "FlatLight", cb.Situation()))}
 
 
-tab_gear, tab_enemies, tab_prayers = st.tabs(["1. Gear optimiser", "2. Best enemies", "3. Prayers"])
+tab_gear, tab_enemies, tab_prayers, tab_slayer, tab_dungeons = st.tabs(
+    ["1. Gear optimiser", "2. Best enemies", "3. Prayers", "4. Slayer", "5. Dungeons"])
 
 # =====================================================================
 # 1. Gear optimiser
@@ -71,9 +75,16 @@ with tab_gear:
     if not prof:
         st.info("Load your save on the Home page: the optimiser picks from the gear in your bank.")
     else:
-        c1, c2, c3 = st.columns(3)
+        c1, c2, c3, c4 = st.columns([3, 3, 3, 4])
         style = c1.radio("Style", ["Melee", "Ranged", "Magic"], horizontal=True)
-        goal = c2.radio("Goal", ["Most XP (fastest kills)", "Least damage taken"], horizontal=True)
+        # Which skill to level: only the ones this style's stances can train
+        trainable = {"Melee": ["Attack", "Strength", "Defence"], "Ranged": ["Ranged", "Strength", "Defence"],
+                     "Magic": ["Magic", "Defence"]}[style]
+        train_pick = c2.selectbox("Train", ["Any (most combat XP)"] + trainable,
+                                  help="Only counts XP for this skill, and only uses stances that train it "
+                                       "(e.g. Defence -> Block for melee).")
+        train = None if train_pick.startswith("Any") else train_pick
+        goal = c3.radio("Goal", ["Most XP (fastest kills)", "Least damage taken"], horizontal=True)
         # Targets: your best few enemies with your current gear, or one you pick
         open_rows = cb.enemy_table(cd, gd, prof, current, cd.weapon_stances(current["Weapon"])[0], None, (),
                                    mods, xp_mods) if current.get("Weapon") else []
@@ -81,7 +92,7 @@ with tab_gear:
         open_rows.sort(key=lambda r: -r["combat_xp_hr"])
         auto = [r["enemy"] for r in open_rows[:5]]
         names = {e: cb.display(cd.enemies[e]) for e in cd.enemy_areas}
-        target_pick = c3.selectbox("Optimise against",
+        target_pick = c4.selectbox("Optimise against",
                                    ["My top 5 enemies (auto)"] + sorted(names.values()),
                                    help="Auto = your 5 best XP enemies right now that aren't too risky.")
         targets = auto if target_pick.startswith("My top") else [e for e, n in names.items() if n == target_pick]
@@ -91,13 +102,14 @@ with tab_gear:
         if st.button("Find my best gear", type="primary", disabled=not targets):
             bar = st.progress(0.0, text="Trying weapons...")
             best = cb.optimise(cd, prof, style, targets, goal="xp" if goal.startswith("Most") else "tank",
-                               extra_mods=mods, xp_mods=xp_mods,
+                               extra_mods=mods, xp_mods=xp_mods, train=train,
                                progress=lambda f, w: bar.progress(min(1.0, f), text=f"Trying {w}..."))
             bar.empty()
-            st.session_state["combat_best"] = best and {**best, "style": style, "targets": targets}
+            st.session_state["combat_best"] = best and {**best, "style": style, "targets": targets, "train": train}
             if not best:
                 st.warning(f"You don't own a {style.lower()} weapon you can use"
-                           + (" (with ammo)" if style == "Ranged" else "") + ".")
+                           + (" (with ammo)" if style == "Ranged" else "")
+                           + (f" that can train {train}" if train else "") + ".")
 
         best = st.session_state.get("combat_best")
         if best and best["style"] == style:
@@ -119,11 +131,17 @@ with tab_gear:
             with right:
                 st.subheader("Compared with now")
                 new = describe(lo, best["stance"], best["spell"])
-                now = describe(current, cd.weapon_stances(current["Weapon"])[0], None) if current.get("Weapon") else {}
+                # "Now" uses the same stance as Best where your weapon has it, so they compare fairly
+                if current.get("Weapon"):
+                    now_st = cd.weapon_stances(current["Weapon"])
+                    now = describe(current, best["stance"] if best["stance"] in now_st else now_st[0], None)
+                else:
+                    now = {}
                 st.dataframe(pd.DataFrame([{"Stat": k, "Best": str(v), "Now": str(now.get(k, "-"))} for k, v in new.items()]),
                              hide_index=True, use_container_width=True)
-                s_new, t_new, _ = cb.evaluate(cd, levels, lo, best["stance"], best["spell"], (), mods, xp_mods, best["targets"])
-                st.metric("Combat XP/hr vs targets", f"{s_new:,.0f}")
+                s_new, t_new, _ = cb.evaluate(cd, levels, lo, best["stance"], best["spell"], (), mods, xp_mods,
+                                              best["targets"], train=best.get("train"))
+                st.metric(f"{best.get('train') or 'Combat'} XP/hr vs targets", f"{s_new:,.0f}")
                 st.metric("Damage taken/hr", f"{t_new:,.0f}")
             if st.button("Use this gear on the other tabs"):
                 st.session_state["combat_setup"] = {"loadout": lo, "stance": best["stance"], "spell": best["spell"]}
@@ -184,13 +202,16 @@ with tab_enemies:
         if not rows:
             st.warning("Nothing matches those filters.")
         else:
+            best_food = cb.food_plan(cd, prof, 1.0, mods)          # just to know which food you'd eat
             table = pd.DataFrame([{
-                "Enemy": r["name"] + (" ⚠" if r["specials"] else ""), "Area": r["area"], "HP": r["hp"],
+                "Enemy": r["name"] + (" †" if r["unmodelled_effects"] else ""), "Area": r["area"], "HP": r["hp"],
                 "Hit %": round(r["hit_chance"] * 100), "Kills/hr": round(r["kills_hr"]),
-                "Combat XP/hr": round(r["combat_xp_hr"]), "HP XP/hr": round(r["xp_hr"].get("Hitpoints", 0)),
+                "Combat XP/hr": round(r["combat_xp_hr"]),
+                "HP XP/hr": round(r["xp_hr"].get("Hitpoints", 0)),
                 "GP/hr": round(r["gp_hr"]), "Danger": r["danger"],
                 "Its max hit": f"{r['enemy_max_hit']} / {r['player_max_hp']}",
                 "Taken/hr": round(r["taken_hr"]),
+                "Food/hr": round(r["taken_hr"] / best_food["heal"], 1) if best_food else None,
             } for r in rows])
             st.dataframe(table, hide_index=True, use_container_width=True, height=min(700, 40 + 35 * len(rows)),
                          column_config={
@@ -201,15 +222,24 @@ with tab_enemies:
                              "HP XP/hr": st.column_config.NumberColumn(format="localized"),
                              "GP/hr": st.column_config.NumberColumn(format="localized",
                                                                     help="Coins + every drop at bank sell price, on average."),
-                             "Its max hit": st.column_config.TextColumn(help="Its biggest hit on you / your max HP"),
+                             "Its max hit": st.column_config.TextColumn(
+                                 help="Its biggest turn on you (all hits of its strongest attack landing at max, "
+                                      "after your resistance) / your max HP"),
+                             "Food/hr": st.column_config.NumberColumn(
+                                 format="%.1f", help="How many of your best food you'd eat per hour "
+                                                     + (f"({item_name(best_food['food'])}, heals {best_food['heal']})"
+                                                        if best_food else "(no food in your bank)")),
                              "Taken/hr": st.column_config.NumberColumn(format="localized",
                                                                        help="Damage you take per hour: HP you'd need "
                                                                             "to heal back with food."),
                              "Danger": st.column_config.TextColumn(
                                  help="Safe: max hit under 30% of your HP and under 2x your HP an hour. "
                                       "Needs food: under 60% and under 30x. Too risky: worse.")})
-            st.caption("⚠ = has special attacks (not counted yet). XP/hr counts every combat skill your stance "
-                       "trains; Hitpoints XP is shown on its own. Includes the 3 s wait between enemies.")
+            split = {k: v for k, v in rows[0]["xp_hr"].items() if k != "Hitpoints"}
+            tot = sum(split.values()) or 1
+            st.caption("† = has an effect that isn't counted (e.g. a curse). Combat XP/hr goes "
+                       + ", ".join(f"{v / tot:.0%} to {k}" for k, v in split.items())
+                       + " with this stance; Hitpoints XP is shown on its own. Includes the 3 s wait between enemies.")
             # Drops for one enemy
             pick = st.selectbox("Drops for", [r["name"] for r in rows])
             r = next(x for x in rows if x["name"] == pick)
@@ -224,8 +254,19 @@ with tab_enemies:
                                         "Per hour": st.column_config.NumberColumn(format="%.1f"),
                                         "GP/hr": st.column_config.NumberColumn(format="localized")})
             if r["specials"]:
-                st.warning(f"{r['name']} also has special attacks: {', '.join(r['specials'])}. "
-                           "They aren't in the danger numbers yet.")
+                note = f"{r['name']}'s special attacks: {', '.join(r['specials'])} (counted in the danger numbers"
+                if r["dot_hr"]:
+                    note += f"; {r['dot_hr']:,.0f} of the damage per hour is poison/burn-style damage over time"
+                if r["stun_share"]:
+                    note += f"; its stuns cost you {r['stun_share']:.0%} of your attacks"
+                st.info(note + ").")
+            if r["unmodelled_effects"]:
+                st.warning(f"Not counted: {', '.join(r['unmodelled_effects'])} effects, so it may be a bit worse.")
+            plan = cb.food_plan(cd, prof, r["taken_hr"], mods)
+            if plan and r["taken_hr"] > 0:
+                last = f"{plan['lasts_hr']:.1f} hrs" if plan["lasts_hr"] else "-"
+                st.caption(f"Food: about {plan['per_hr']:.1f} {item_name(plan['food'])}/hr "
+                           f"(heals {plan['heal']}). Your {plan['have']:,} last about {last}.")
 
 # =====================================================================
 # 3. Prayers
@@ -260,5 +301,106 @@ with tab_prayers:
                                         "Unique slot": st.column_config.CheckboxColumn()})
             st.caption("Prayers that only add defence show 0 XP but cut the damage you take. "
                        f"You have {(prof or {}).get('wallet', {}).get('PrayerPoints', 0):,} prayer points.")
+
+# =====================================================================
+# 4. Slayer
+# =====================================================================
+with tab_slayer:
+    chosen = setup_controls("slayer")
+    if not chosen:
+        st.info("Load your save (with a weapon equipped), or run the gear optimiser first.")
+    else:
+        lo, stance, spell, prayers = chosen
+        masters = cb.slayer_table(cd, gd, prof, lo, stance, spell, prayers, mods, xp_mods)
+        masters.sort(key=lambda m: (not m["unlocked"], m["task_len"][0]))     # yours first, easiest first
+        st.caption("Each kill ON TASK gives Slayer XP (enemy HP / 8 + 4) and Slayer coins (0.1 x HP^1.15), "
+                   "on top of normal combat XP and drops. Masters pick evenly from the enemies in their areas "
+                   "(minus ones you've blocked); task length is random between the base and base + 3 x your "
+                   "Slayer level.")
+        # ---- Your tasks right now
+        current = [m for m in masters if m["current"]]
+        if current:
+            st.subheader("Your tasks now")
+            st.dataframe(pd.DataFrame([{
+                "Master": m["name"], "Task": m["current"]["name"],
+                "Progress": f"{m['current']['progress']} / {m['current']['length']}",
+                "Time left": (f"{m['current']['hrs_left'] * 60:.0f} min" if m["current"]["hrs_left"] is not None
+                              and m["current"]["hrs_left"] < 1 else
+                              f"{m['current']['hrs_left']:.1f} hrs" if m["current"]["hrs_left"] is not None else "-"),
+                "Coins left": m["current"]["coins_left"], "Danger": m["current"]["danger"]}
+                for m in current]), hide_index=True, use_container_width=True)
+        # ---- Masters compared
+        st.subheader("Masters")
+        st.dataframe(pd.DataFrame([{
+            "Master": m["name"], "Unlocked": m["unlocked"], "Enemies": len(m["rows"]),
+            "Task length": f"{m['task_len'][0]}-{m['task_len'][1]}",
+            "Avg task": (f"{m['avg_task_hrs'] * 60:.0f} min" if m["avg_task_hrs"] < 1 else f"{m['avg_task_hrs']:.1f} hrs"),
+            "Coins per task": round(m["avg_coins_task"]), "Slayer XP/hr": round(m["avg_slayer_xp_hr"]),
+            "Too risky": f"{m['risky']} of {len(m['rows'])}", "Reroll": m["reroll_cost"]}
+            for m in masters]), hide_index=True, use_container_width=True,
+            column_config={"Unlocked": st.column_config.CheckboxColumn(),
+                           "Coins per task": st.column_config.NumberColumn(format="localized"),
+                           "Slayer XP/hr": st.column_config.NumberColumn(format="localized"),
+                           "Too risky": st.column_config.TextColumn(
+                               help="Enemies on their list you'd struggle with right now; worth rerolling "
+                                    "(costs Slayer coins) or blocking.")})
+        pick = st.selectbox("Enemies a master can give you", [m["name"] for m in masters if m["rows"]])
+        m = next(x for x in masters if x["name"] == pick)
+        st.dataframe(pd.DataFrame([{
+            "Enemy": r["name"], "Area": r["area"], "HP": r["hp"], "Kills/hr": round(r["kills_hr"]),
+            "Slayer XP/hr": round(r["slayer_xp_hr"]), "Coins/hr": round(r["coins_hr"]),
+            "Combat XP/hr": round(r["combat_xp_hr"]), "GP/hr": round(r["gp_hr"]),
+            "Avg task": (f"{r['task_hrs'] * 60:.0f} min" if r["task_hrs"] is not None and r["task_hrs"] < 1
+                         else f"{r['task_hrs']:.1f} hrs" if r["task_hrs"] is not None else "-"),
+            "Danger": r["danger"]} for r in sorted(m["rows"], key=lambda r: -r["slayer_xp_hr"])]),
+            hide_index=True, use_container_width=True,
+            column_config={c: st.column_config.NumberColumn(format="localized")
+                           for c in ("Slayer XP/hr", "Coins/hr", "Combat XP/hr", "GP/hr")})
+
+# =====================================================================
+# 5. Dungeons
+# =====================================================================
+with tab_dungeons:
+    chosen = setup_controls("dungeons")
+    if not chosen:
+        st.info("Load your save (with a weapon equipped), or run the gear optimiser first.")
+    else:
+        lo, stance, spell, prayers = chosen
+        dungeons = cb.dungeon_table(cd, gd, prof, lo, stance, spell, prayers, mods, xp_mods)
+        only = st.toggle("Only dungeons I can enter", value=prof is not None, disabled=prof is None, key="dg_only")
+        if only:
+            dungeons = [d for d in dungeons if d["unlocked"]]
+        dungeons.sort(key=lambda d: (not d["unlocked"], -(d["gp_hr"] or 0)))
+        st.caption("One run = every enemy in order with a 3 s gap. Enemies don't drop loot in dungeons: you "
+                   "get the dungeon's rewards at the end. Chests are valued by what's inside them, on average.")
+        if not dungeons:
+            st.warning("None you can enter yet. Turn off the filter to see what they need.")
+        else:
+            st.dataframe(pd.DataFrame([{
+                "Dungeon": d["name"] + (" †" if d["unmodelled"] else ""),
+                "Run": f"{d['run_min']:.1f} min" if d["run_min"] else "-",
+                "Runs/hr": round(d["runs_hr"], 1), "Combat XP/hr": round(d["combat_xp_hr"]),
+                "GP per run": round(d["gp_per_run"]), "GP/hr": round(d["gp_hr"]),
+                "Damage per run": f"{d['taken_per_run']:,.0f} / {d['player_max_hp']} HP",
+                "Danger": d["worst"] + (f" ({d['worst_enemy']})" if d["worst"] != "Safe" else ""),
+                "Needs": "; ".join(d["blocked_by"])} for d in dungeons]),
+                hide_index=True, use_container_width=True,
+                column_config={"Combat XP/hr": st.column_config.NumberColumn(format="localized"),
+                               "GP per run": st.column_config.NumberColumn(format="localized"),
+                               "GP/hr": st.column_config.NumberColumn(format="localized"),
+                               "Danger": st.column_config.TextColumn(width="medium",
+                                                                     help="The most dangerous enemy inside."),
+                               "Damage per run": st.column_config.TextColumn(
+                                   help="Total damage you take over one run, vs your max HP. More than your HP "
+                                        "means eating during the run.")})
+            pick = st.selectbox("Inside", [d["name"] for d in dungeons], key="dg_pick")
+            d = next(x for x in dungeons if x["name"] == pick)
+            st.dataframe(pd.DataFrame([{"Enemy": e["name"], "Count": round(e["count"], 2), "HP": e["hp"],
+                                        "Kill": f"{e['kill_s']:.1f}s", "Its max hit": e["max_hit"],
+                                        "Danger": e["danger"]} for e in d["enemies"]]),
+                         hide_index=True, use_container_width=True)
+            rewards = ", ".join(f"{q:g} x {item_name(i)} (~{cb.chest_value(gd, i):,.0f} GP each)"
+                                for i, q in d["rewards"].items())
+            st.caption(f"Rewards per run: {d['coins']:,.0f} coins" + (f", {rewards}" if rewards else "") + ".")
 
 sidebar_status()

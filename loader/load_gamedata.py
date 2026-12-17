@@ -340,15 +340,22 @@ def main(extract_path: str):
     combat_kinds = ["Enemy", "CombatArea", "CombatAreaCategory", "Dungeon", "Prayer", "PrayerSlot",
                      "MagicSpell", "SpellBook", "AttackStance", "CombatStyle", "WeaponType",
                      "CombatTriangleBonus", "ElementalBonus", "EquipmentSetBonus", "Element",
-                     "AmmoType", "EquipmentSlot", "Attack", "SlayerMaster", "CombatStat"]
+                     "AmmoType", "EquipmentSlot", "Attack", "SlayerMaster", "CombatStat",
+                     "DamageOverTimeEffect", "StunEffect", "StackingEffect", "TurnCountingEffect",
+                     "EndOfTurnDamageEffect", "DungeonDifficulty"]
     combat = []
     for kind in combat_kinds:
         for o in objects.get(kind, []):
             combat.append((kind, o["Id"], item_name(o.get("DisplayName")) if o.get("DisplayName") else None,
                            json.dumps(o)))
     for it in objects["Item"]:
-        if "MelvorBase:Equipment" in (it.get("Capabilities") or {}):
+        caps = it.get("Capabilities") or {}
+        if "MelvorBase:Equipment" in caps:
             combat.append(("Equipment", it["Id"], item_name(it["DisplayName"]), json.dumps(it)))
+        if "MelvorBase:Openable" in caps:
+            combat.append(("Openable", it["Id"], item_name(it["DisplayName"]), json.dumps(it)))
+        if "MelvorBase:Food" in caps:
+            combat.append(("Food", it["Id"], item_name(it["DisplayName"]), json.dumps(it)))
 
     # ---- Skills ------------------------------------------------------
     skills = [(s, s, group, s in m.SUPPORTED_SKILLS) for group, names in SKILL_GROUPS.items() for s in names]
