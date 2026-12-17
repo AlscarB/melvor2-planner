@@ -336,6 +336,20 @@ def main(extract_path: str):
                    json.dumps(c["Requirements"]) if c.get("Requirements") else None)
                   for c in objects.get("RecipeCategory", [])]
 
+    # ---- Combat (raw records; planner/combat.py does the maths) --------
+    combat_kinds = ["Enemy", "CombatArea", "CombatAreaCategory", "Dungeon", "Prayer", "PrayerSlot",
+                     "MagicSpell", "SpellBook", "AttackStance", "CombatStyle", "WeaponType",
+                     "CombatTriangleBonus", "ElementalBonus", "EquipmentSetBonus", "Element",
+                     "AmmoType", "EquipmentSlot", "Attack", "SlayerMaster", "CombatStat"]
+    combat = []
+    for kind in combat_kinds:
+        for o in objects.get(kind, []):
+            combat.append((kind, o["Id"], item_name(o.get("DisplayName")) if o.get("DisplayName") else None,
+                           json.dumps(o)))
+    for it in objects["Item"]:
+        if "MelvorBase:Equipment" in (it.get("Capabilities") or {}):
+            combat.append(("Equipment", it["Id"], item_name(it["DisplayName"]), json.dumps(it)))
+
     # ---- Skills ------------------------------------------------------
     skills = [(s, s, group, s in m.SUPPORTED_SKILLS) for group, names in SKILL_GROUPS.items() for s in names]
     known = {s[0] for s in skills}
@@ -368,6 +382,7 @@ def main(extract_path: str):
             bulk(cur, "INSERT INTO bonus (source_type, source_id, scope, stats_type, stat_name, stat_group, value,"
                       " ctx_skill, ctx_json, condition_json) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", bonuses)
             bulk(cur, "INSERT INTO recipe_category VALUES (%s,%s,%s)", categories)
+            bulk(cur, "INSERT INTO combat_object VALUES (%s,%s,%s,%s)", combat)
             bulk(cur, "INSERT INTO guild_task VALUES (%s,%s,%s,%s,%s,%s,%s)", guild_tasks)
             bulk(cur, "INSERT INTO guild_rank VALUES (%s,%s,%s,%s,%s)", guild_ranks)
             bulk(cur, "INSERT INTO guild_bonus VALUES (%s,%s,%s,%s)", guild_bonuses)
@@ -390,7 +405,8 @@ def main(extract_path: str):
 
     print(f"Loaded {len(items)} items, {len(actions)} actions, {len(shop)} shop purchases, "
           f"{len(quests)} quests, {len(constellations)} constellations, {len(nodes)} nodes, "
-          f"{len(bonuses)} bonuses, {len(guild_tasks)} guild tasks, {len(reqs)} requirements.")
+          f"{len(bonuses)} bonuses, {len(guild_tasks)} guild tasks, {len(reqs)} requirements, "
+          f"{len(combat)} combat records.")
     if skipped:
         print(f"Skipped {len(skipped)} recipes with no skill: {', '.join(skipped[:10])}")
 

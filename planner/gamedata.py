@@ -22,6 +22,7 @@ class GameData:
     skills: dict = field(default_factory=dict)             # skill id -> row
     category_reqs: dict = field(default_factory=dict)      # category id -> raw requirement list
     quest_names: dict = field(default_factory=dict)        # quest id -> name
+    combat: dict = field(default_factory=dict)             # kind -> {id: raw game record} (combat_object)
 
 
 def _rows(cur, sql):
@@ -71,6 +72,8 @@ def load_gamedata(conn) -> GameData:
         for r in _rows(cur, "SELECT category_id, requirements_json FROM recipe_category "
                             "WHERE requirements_json IS NOT NULL"):
             gd.category_reqs[r["category_id"]] = _json(r["requirements_json"])
+        for r in _rows(cur, "SELECT kind, object_id, raw_json FROM combat_object"):
+            gd.combat.setdefault(r["kind"], {})[r["object_id"]] = _json(r["raw_json"])
         for r in _rows(cur, "SELECT quest_id, name FROM quest"):
             gd.quest_names[r["quest_id"]] = r["name"]
         for r in _rows(cur, "SELECT * FROM constellation"):

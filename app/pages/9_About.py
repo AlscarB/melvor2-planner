@@ -27,13 +27,15 @@ it's great.
   the start, so the lap time counts every restart. Shortcuts you've built count as instant.
 - **Ranching** (Ranch planner page): every hour each animal gives XP and products x happiness and eats.
   Rates are averaged over its life (child stage at half rate, bonus variants, price spread over its life).
+- **Combat** (Combat page): the game's accuracy, max hit, protection and combat triangle formulas.
+  The gear optimiser only picks gear you own and can wear; enemies' normal attacks set the danger rating.
 - **Hunting**: one "action" is one catch (survey, track, trap). Your journal level for each
   animal, your best trap in the bank and your bait are all counted.
 - GP values use the bank's sell prices: items made minus items used, plus any coins.
 - Your save is read in memory for your session only. It's never stored or shared.
 
 ### Not covered yet
-- Combat, enemy drops and Slayer
+- Combat extras: enemies' special attacks and effects, Slayer tasks, dungeons, food and death risk
 - Bonuses that only apply in certain situations (listed on each action, not added in)
 - Random Astrology events
 

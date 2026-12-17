@@ -29,6 +29,7 @@ DROP TABLE IF EXISTS guild_bonus;
 DROP TABLE IF EXISTS guild_rank;
 DROP TABLE IF EXISTS guild_task;
 DROP TABLE IF EXISTS recipe_category;
+DROP TABLE IF EXISTS combat_object;
 DROP TABLE IF EXISTS astrology_node;
 DROP TABLE IF EXISTS constellation;
 DROP TABLE IF EXISTS quest_reward;
@@ -142,6 +143,19 @@ CREATE TABLE recipe_category (
     category_id       VARCHAR(80)  NOT NULL PRIMARY KEY,
     name              VARCHAR(120) NOT NULL,
     requirements_json JSON         NULL        -- raw game requirements, checked by the website
+);
+
+-- Combat: the game's own records, kept whole because the combat maths
+-- (planner/combat.py) needs most of their fields.
+-- kind = Enemy, CombatArea, Prayer, PrayerSlot, MagicSpell, AttackStance,
+--        CombatStyle, WeaponType, CombatTriangleBonus, ElementalBonus,
+--        EquipmentSetBonus, Equipment (items you can wear), ...
+CREATE TABLE combat_object (
+    kind      VARCHAR(40)  NOT NULL,
+    object_id VARCHAR(80)  NOT NULL,
+    name      VARCHAR(120) NULL,
+    raw_json  JSON         NOT NULL,
+    PRIMARY KEY (kind, object_id)
 );
 
 -- ---------------------------------------------------------------------

@@ -30,6 +30,7 @@ Game extract --> load_gamedata.py --> TiDB Cloud DB <-- Streamlit app
     Agility techniques and shortcuts, Hunting journal, your ranch)
   - `bonus_engine.py`: works out which bonuses you have and your real rates
   - `gamedata.py`: loads the game data back out of the database
+  - `combat.py`: combat maths (accuracy, max hit, resistance...), gear optimiser, enemy and prayer rankings
   - `report.py`: prints your rates as text (`python -m planner.report save.sav`)
   - `synthetic.py`: combines Agility courses/paths/obstacles, Hunting animals/traps and Ranching animals/enclosures into one record each
   - `icons.py`: stand-in icons (no game art)
@@ -48,7 +49,8 @@ extract your own copy (steps below).
 | Bonuses that only apply in certain situations | Listed, not applied yet |
 | Agility (laps with restarts, technique levels, shortcuts) and Hunting (survey, track, trap, journal levels) | Done (batch 4) |
 | Ranch planner: animals compared per full enclosure, your ranch's output, food and upkeep from the save | Done (batch 5) |
-| Combat and enemy drops | Later batch |
+| Combat: gear optimiser (from your bank), best enemies for XP/GP with danger rating, prayer ranking | Done (batch 6) |
+| Combat extras: special attacks, Slayer, dungeons, food | Later batch |
 | Website (Streamlit): rates, action detail, item sources, Astrology advisor | Done (batch 3) |
 
 ## Setup (Windows, PowerShell)
