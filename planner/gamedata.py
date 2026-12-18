@@ -21,6 +21,7 @@ class GameData:
     nodes: dict = field(default_factory=dict)              # node id -> row
     skills: dict = field(default_factory=dict)             # skill id -> row
     category_reqs: dict = field(default_factory=dict)      # category id -> raw requirement list
+    category_names: dict = field(default_factory=dict)     # category id -> display name
     quest_names: dict = field(default_factory=dict)        # quest id -> name
     combat: dict = field(default_factory=dict)             # kind -> {id: raw game record} (combat_object)
 
@@ -69,9 +70,10 @@ def load_gamedata(conn) -> GameData:
         for r in _rows(cur, "SELECT guild_bonus_id, rank_id FROM guild_bonus"):
             gd.guild_bonus_rank[r["guild_bonus_id"]] = r["rank_id"]
 
-        for r in _rows(cur, "SELECT category_id, requirements_json FROM recipe_category "
-                            "WHERE requirements_json IS NOT NULL"):
-            gd.category_reqs[r["category_id"]] = _json(r["requirements_json"])
+        for r in _rows(cur, "SELECT category_id, name, requirements_json FROM recipe_category"):
+            gd.category_names[r["category_id"]] = r["name"]
+            if r["requirements_json"] is not None:
+                gd.category_reqs[r["category_id"]] = _json(r["requirements_json"])
         for r in _rows(cur, "SELECT kind, object_id, raw_json FROM combat_object"):
             gd.combat.setdefault(r["kind"], {})[r["object_id"]] = _json(r["raw_json"])
         for r in _rows(cur, "SELECT quest_id, name FROM quest"):

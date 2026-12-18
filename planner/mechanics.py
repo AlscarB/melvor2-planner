@@ -300,13 +300,19 @@ def cooking(r, m=NO_MODS, level=None):
     Proficiency = max(0, level + FlatProficiency)
     Difficulty  = max(0, recipe + FlatDifficulty)
     Success     = clamp((69 + proficiency) / (69 + difficulty))
-    Ingredients are used either way; XP and food only on success."""
+    Ingredients are used either way; XP and food only on success.
+    Preservation (CookingActionComponent.cs): kept if PreservationChance rolls,
+    OR the cook burns and PreservationChanceOnFail rolls. So the share used up
+    per attempt = (1 - P) x (1 - burn x Pfail)."""
     difficulty = max(0.0, (r.get("Difficulty") or 0) + m["FlatDifficulty"])
     if level is None:
         s = 1.0
     else:
         s = clamp01((69 + max(0.0, level + m["FlatProficiency"])) / (69 + difficulty))
-    inputs, gold = ingredient_inputs(r, m)
+    inputs, gold = ingredient_inputs(r, m)          # already x (1 - PreservationChance)
+    on_fail = 1 - (1 - s) * clamp01(m["PreservationChanceOnFail"])
+    inputs = [(i, q * on_fail) for i, q in inputs]
+    gold *= on_fail
     dbl = doubling(m)
     outputs = [(strip(p["Item"]), "primary", p["Chance"], product_qty(p["Quantity"], m) * p["Chance"] * s * dbl)
                for p in r["Products"]]
@@ -896,7 +902,7 @@ USED_STATS = {
     "FlatStunInterval", "PercentStunInterval", "FlatPerception", "PercentPerception",
     "FlatStealth", "PercentStealth", "FlatCurrencyReward", "PercentCurrencyReward",
     "PercentCurrencyLootChance", "PercentCommonLootChance", "PercentRareLootChance",
-    "FlatSteps", "SkipStepChance", "FlatDifficulty", "FlatProficiency",
+    "FlatSteps", "SkipStepChance", "FlatDifficulty", "FlatProficiency", "PreservationChanceOnFail",
     "FlatPreparingInterval", "PercentPreparingInterval", "FlatHeatingInterval", "PercentHeatingInterval",
     "FlatStirringInterval", "PercentStirringInterval", "FlatBottlingInterval", "PercentBottlingInterval",
     # Agility
