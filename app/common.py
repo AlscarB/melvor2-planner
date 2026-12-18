@@ -104,8 +104,29 @@ def query(sql: str, params: tuple = ()) -> pd.DataFrame:
 # ---------------------------------------------------------------------
 
 def profile():
-    """The loaded save, or None if the visitor hasn't uploaded one."""
+    """The loaded save, or None if the visitor hasn't uploaded one.
+
+    The raw save bytes are kept in the session too (still only in this
+    visitor's session, never stored). When the planner code changes (an
+    update was pushed), the save is read again with the new code, so new
+    fields like quest progress show up without loading the save again."""
+    raw = st.session_state.get("save_raw")
+    if raw is not None and st.session_state.get("_save_parsed_with") != _STAMP["version"]:
+        from planner.save_reader import read_save_bytes
+        try:
+            st.session_state["profile"] = read_save_bytes(raw)
+        except Exception:      # noqa: BLE001 - keep the old reading if the new code can't
+            pass
+        st.session_state["_save_parsed_with"] = _STAMP["version"]
     return st.session_state.get("profile")
+
+
+def remember_save(raw: bytes):
+    """Read a save and keep its raw bytes for re-reading after updates."""
+    from planner.save_reader import read_save_bytes
+    st.session_state["profile"] = read_save_bytes(raw)
+    st.session_state["save_raw"] = raw
+    st.session_state["_save_parsed_with"] = _STAMP["version"]
 
 
 def rank_overrides():

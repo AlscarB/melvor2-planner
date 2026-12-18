@@ -1,4 +1,4 @@
-"""
+r"""
 streamlit_app.py - the Home page of the website.
 
 Visitors load their save here (upload the .sav file or paste the save
@@ -11,8 +11,10 @@ Run locally (PowerShell, project folder, venv active):
 import pandas as pd
 import streamlit as st
 
-from common import (setup_page, sidebar_status, game_data, profile, rank_overrides, icon, gp, be, SITE_NAME)
-from planner.save_reader import read_save_bytes, read_save_text
+import base64
+
+from common import (setup_page, sidebar_status, game_data, profile, rank_overrides, icon, gp, be, SITE_NAME,
+                    remember_save)
 
 setup_page("Home", "🏠")
 gd, _ = game_data()
@@ -39,7 +41,7 @@ with tab_file:
     upload = st.file_uploader("Save file", type=["sav"], label_visibility="collapsed")
     if upload is not None and st.session_state.get("_loaded_name") != upload.name + str(upload.size):
         try:
-            st.session_state["profile"] = read_save_bytes(upload.getvalue())
+            remember_save(upload.getvalue())
             st.session_state["_loaded_name"] = upload.name + str(upload.size)
             st.session_state["rank_overrides"] = {}
         except Exception as e:  # noqa: BLE001
@@ -54,7 +56,8 @@ with tab_text:
             st.warning("Paste your save string into the box first.")
         else:
             try:
-                st.session_state["profile"] = read_save_text(text)
+                # Same file as the .sav, just written out as base64 text
+                remember_save(base64.b64decode("".join(text.split())))
                 st.session_state["rank_overrides"] = {}
             except Exception as e:  # noqa: BLE001
                 st.error(f"Couldn't read that save string ({e}).")

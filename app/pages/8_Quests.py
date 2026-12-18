@@ -26,6 +26,10 @@ st.caption("Times are estimates at your current rates. They're rough for anythin
            "the quest itself.")
 need_save_note()
 prof = profile()
+if prof and "quest_progress" not in prof:
+    # Loaded before quest progress was read from saves: tell them to load it again
+    st.warning("Your save was loaded before the site could read quest progress, so every step shows as "
+               "not started. Load your save again on the Home page to fix it.")
 
 
 # What each quest unlocks only depends on game data, so work it out once
