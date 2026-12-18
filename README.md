@@ -52,6 +52,7 @@ extract your own copy (steps below).
 | Combat: gear optimiser (from your bank), best enemies for XP/GP with danger rating, prayer ranking | Done (batch 6) |
 | Combat extras: special attacks and effects, food per hour, Slayer masters and tasks, dungeons | Done (batch 7) |
 | Cooking planner: categories and subcategories, burn chance, XP per ingredient, cooking from your bank, levelling route | Done (batch 8) |
+| Item finder: every source (skills, enemies, dungeons, chests, shop, quests) and make-it-from-scratch chains; Grain Mill; no reboot needed after code pushes | Done (batch 9) |
 | Website (Streamlit): rates, action detail, item sources, Astrology advisor | Done (batch 3) |
 
 ## Setup (Windows, PowerShell)
@@ -91,3 +92,6 @@ It opens in your browser and reads the database from your `.env`.
    `.streamlit/secrets.toml.example` with your real TiDB details.
 4. Deploy. After a game patch, re-run the loader on your PC; the website picks
    up the new data on its next restart (or use **Reboot app**).
+5. Code changes: just push. The site notices changed `planner/` files and
+   reloads them itself (see `_refresh_planner` in `app/common.py`). Only
+   changes to `requirements.txt` or the secrets still need a reboot.

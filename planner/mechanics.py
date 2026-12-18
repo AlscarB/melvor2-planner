@@ -333,6 +333,21 @@ def farming(r, m=NO_MODS, level=None):
                  inputs=inputs, outputs=outputs, note="per plot, all grow at once")
 
 
+GRAIN_MILL_MS = 300_000   # Entities/Farming/FarmingGrainMillComponent.cs: _baseGrainMillInterval
+
+
+def grain_mill(r, m=NO_MODS, level=None):
+    """Entities/Farming/GrainMillStats.cs
+    The mill turns crops into Flour, Sugar or Grain, one batch every
+    floor((5 min + FlatInterval) x (1 + PercentInterval)). It runs on its
+    own like the farming plots, so it costs no active time."""
+    inputs, gold = ingredient_inputs(r, m)
+    product = r["Product"]
+    outputs = [(strip(product["Item"]), "primary", 1.0, product_qty(product["Quantity"], m) * doubling(m))]
+    return blank(cycle_ms=interval_style_a(GRAIN_MILL_MS, m), xp=xp(r["BaseExperience"], m), gp=-gold,
+                 inputs=inputs, outputs=outputs, note="grain mill, runs on its own")
+
+
 def herblore(r, m=NO_MODS, level=None):
     """Entities/Herblore/HerbloreActionStats.cs + ActiveHerbloreRecipe.cs
     One brew = prepare + heat + stir once, then 10 bottling ticks.
@@ -872,6 +887,7 @@ HANDLERS = {
     "CookingRecipe":     ("Cooking", cooking),
     "ArtisanRecipe":     (None, artisan),
     "FarmingRecipe":     ("Farming", farming),
+    "GrainMillRecipe":   ("Farming", grain_mill),
     "ThievingRecipe":    ("Thieving", thieving),
     "HerbloreRecipe":    ("Herblore", herblore),
     "AstrologyConstellation": ("Astrology", astrology),
