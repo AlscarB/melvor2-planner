@@ -53,6 +53,7 @@ extract your own copy (steps below).
 | Combat extras: special attacks and effects, food per hour, Slayer masters and tasks, dungeons | Done (batch 7) |
 | Cooking planner: categories and subcategories, burn chance, XP per ingredient, cooking from your bank, levelling route | Done (batch 8) |
 | Item finder: every source (skills, enemies, dungeons, chests, shop, quests) and make-it-from-scratch chains; Grain Mill; no reboot needed after code pushes | Done (batch 9) |
+| Quests page: status, step/task progress from the save, how-to and time left per task, rewards and unlocks; quest-complete requirements now checked | Done (batch 10) |
 | Website (Streamlit): rates, action detail, item sources, Astrology advisor | Done (batch 3) |
 
 ## Setup (Windows, PowerShell)

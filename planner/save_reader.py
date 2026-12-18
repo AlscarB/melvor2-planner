@@ -203,17 +203,69 @@ def parse_shop(r: Reader):
     return bought
 
 
+QUEST_STATES = {0: "Unstarted", 1: "InProgress", 2: "Completed", 3: "Claimed"}
+STEP_STATES = {0: "Inactive", 1: "Active", 2: "Complete"}
+
+
 def parse_quests(r: Reader):
     """Entities/Quests/QuestsComponent.cs + ActiveQuest.cs
     count, then per quest: id, region(int32 state, ...).
-    States: 0 unstarted, 1 in progress, 2 completed, 3 rewards claimed."""
-    names = {0: "Unstarted", 1: "InProgress", 2: "Completed", 3: "Claimed"}
-    quests = {}
+    States: 0 unstarted, 1 in progress, 2 completed, 3 rewards claimed.
+    Returns {quest id: state name} (the detail is in parse_quest_progress)."""
+    return {qid: q["state"] for qid, q in parse_quest_progress(r).items()}
+
+
+def _parse_goal(g: Reader):
+    """Goals/ActiveGoal.cs WriteTo: double progress, bool complete, bool active."""
+    return {"progress": g.double(), "complete": g.bool(), "active": g.bool()}
+
+
+def _parse_task(t: Reader):
+    """Entities/Quests/ActiveQuestTask.cs WriteTo:
+    goal count, (string id, region goal) each, bool visible, bool costs met,
+    bool condition goals confirmed (saves from 0.11.5 on), int32 state."""
+    goals = {}
+    for _ in range(t.int32()):
+        gid = t.string()
+        goals[gid] = safe(lambda reg=t.region(): _parse_goal(reg), None)
+    visible = t.bool()
+    costs_met = t.bool()
+    # Older saves don't have the 'confirmed' flag: 1 bool + 4-byte state left vs just the state
+    confirmed = t.bool() if t.end - t.i >= 5 else False
+    state = STEP_STATES.get(t.int32(), "Unknown")
+    return {"goals": goals, "visible": visible, "costs_met": costs_met,
+            "conditions_confirmed": confirmed, "state": state}
+
+
+def _parse_step(s: Reader):
+    """Entities/Quests/ActiveQuestStep.cs WriteTo:
+    task count, (string id, region task) each, bool visible, int32 state."""
+    tasks = {}
+    for _ in range(s.int32()):
+        tid = s.string()
+        tasks[tid] = safe(lambda reg=s.region(): _parse_task(reg), None)
+    return {"tasks": tasks, "visible": s.bool(), "state": STEP_STATES.get(s.int32(), "Unknown")}
+
+
+def parse_quest_progress(r: Reader):
+    """Full quest progress. ActiveQuest.cs WriteTo:
+    int32 state, step count, (string step id, region step) each.
+    Returns {quest id: {"state": ..., "steps": {step id: {...}}}}.
+    A quest that fails to decode still keeps its state."""
+    out = {}
     for _ in range(r.int32()):
         qid = r.id()
         reg = r.region()
-        quests[qid] = names.get(reg.int32(), "Unknown")
-    return quests
+        state = QUEST_STATES.get(reg.int32(), "Unknown")
+        steps = {}
+        try:
+            for _ in range(reg.int32()):
+                sid = reg.string()
+                steps[sid] = _parse_step(reg.region())
+        except Exception:
+            pass                      # keep whatever decoded before the problem
+        out[qid] = {"state": state, "steps": steps}
+    return out
 
 
 def parse_equipment(r: Reader):
@@ -518,7 +570,7 @@ def read_save_bytes(raw: bytes) -> dict:
     modules = {name.split(":", 1)[-1]: reg for name, reg in root.chunks().items()}
 
     profile = {"skills": {}, "toolbelt": {}, "pets": {}, "mastery_guild": {},
-               "astrology": {}, "shop": {}, "quests": {}, "equipment": {},
+               "astrology": {}, "shop": {}, "quests": {}, "quest_progress": {}, "equipment": {},
                "bank": {}, "wallet": {}, "value_stats": {}, "item_stats": {},
                "techniques": {}, "agility_shortcuts": set(), "hunting_journal": {},
                "hunting_settings": {}, "ranch": [], "slayer": {}, "errors": safe.errors}
@@ -551,7 +603,9 @@ def read_save_bytes(raw: bytes) -> dict:
         if name == "Shop" and "Shop" in parts:
             profile["shop"] = safe(lambda p=parts: parse_shop(p["Shop"]), {})
         if name == "Quests" and "Quests" in parts:
-            profile["quests"] = safe(lambda p=parts: parse_quests(p["Quests"]), {})
+            progress = safe(lambda p=parts: parse_quest_progress(p["Quests"]), {})
+            profile["quests"] = {q: v["state"] for q, v in progress.items()}
+            profile["quest_progress"] = progress
         if name == "Combat" and "Equipment" in parts:
             profile["equipment"] = safe(lambda p=parts: parse_equipment(p["Equipment"]), {})
         if name == "Agility":

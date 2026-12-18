@@ -209,3 +209,70 @@ THEME_CSS = """
   .muted { color: #a89878; font-size: .9rem; }
 </style>
 """
+
+
+# ---------------------------------------------------------------------
+# Every source of every item (Item finder and Quests pages)
+# ---------------------------------------------------------------------
+# planner modules are imported INSIDE these functions so they always use
+# the current code after _refresh_planner() reloads it.
+
+@st.cache_resource(show_spinner=False)
+def combat_data():
+    from planner import combat as cb
+    return cb.CombatData(game_data()[0])
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _shop_and_quests():
+    provides = query("SELECT sp.purchase_id, p.name, p.buy_limit, sp.item_id, sp.qty "
+                     "FROM shop_provides sp JOIN shop_purchase p ON p.purchase_id = sp.purchase_id")
+    costs = query("SELECT purchase_id, cost_id, is_currency, qty FROM shop_cost")
+    quests = query("SELECT qr.reward_id AS item_id, q.quest_id, q.name, qr.qty FROM quest_reward qr "
+                   "JOIN quest q ON q.quest_id = qr.quest_id WHERE qr.is_currency = FALSE")
+    return provides.to_dict("records"), costs.to_dict("records"), quests.to_dict("records")
+
+
+def _combat_rows(cd):
+    """Enemy and dungeon rows for your gear: the Combat page's chosen setup
+    if you've picked one there, otherwise what you're wearing."""
+    from planner import combat as cb
+    prof = profile()
+    if not prof:
+        return None, None, "Load your save to see kill rates."
+    gd = game_data()[0]
+    setup = st.session_state.get("combat_setup")
+    loadout = setup["loadout"] if setup else {s: v["item"] for s, v in prof.get("equipment", {}).items()
+                                              if v.get("item") in cd.items}
+    if not loadout.get("Weapon"):
+        return None, None, "Equip a weapon (or use the Combat page's optimiser) to see kill rates."
+    stance = (setup or {}).get("stance") or cd.weapon_stances(loadout["Weapon"])[0]
+    spell = (setup or {}).get("spell")
+    if spell is None and cd.weapon_style(loadout["Weapon"]) == "Magic":
+        spells = cb.spells_for(cd, loadout["Weapon"], prof)
+        spell = spells[0] if spells else None
+    mods, xp_mods = cb.profile_mods(gd, prof, rank_overrides())
+    enemies = cb.enemy_table(cd, gd, prof, loadout, stance, spell, (), mods, xp_mods, only_open=False)
+    dungeons = cb.dungeon_table(cd, gd, prof, loadout, stance, spell, (), mods, xp_mods)
+    where = "the gear you picked on the Combat page" if setup else "what you're wearing"
+    return enemies, dungeons, f"Enemy and dungeon rates use {where}, no prayers."
+
+
+def item_sources():
+    """(sources by item, note about combat rates, enemy rows, dungeon rows).
+    Worked out once per save / combat setup / code version (about half a second)."""
+    from planner import sources as so
+    prof = profile()
+    setup = st.session_state.get("combat_setup")
+    key = (id(prof), tuple(sorted(rank_overrides().items())), _STAMP["version"],
+           repr(sorted((setup or {}).get("loadout", {}).items())), (setup or {}).get("stance"))
+    if st.session_state.get("_src_key") != key:
+        gd = game_data()[0]
+        cd = combat_data()
+        provides, costs, quests = _shop_and_quests()
+        enemies, dungeons, note = _combat_rows(cd)
+        srcs = so.all_sources(gd, rates(), so.shop_rows(provides, costs, gd, prof), quests,
+                              enemies, dungeons, cd)
+        st.session_state["_src"] = (srcs, note, enemies, dungeons)
+        st.session_state["_src_key"] = key
+    return st.session_state["_src"]

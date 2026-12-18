@@ -42,6 +42,28 @@ def _task_done(task, skill, profile):
     return condition_met(task["check_type"], check, profile)
 
 
+def quest_step_active(profile, check):
+    """Is this quest step (and goal, for QuestTaskGoalActive) active right now?
+    Uses the full quest progress from the save. Older parsed saves without
+    it: in progress counts as "maybe" (None); not started or finished = no."""
+    qid = strip(check.get("Quest"))
+    state = profile.get("quests", {}).get(qid, "Unstarted")
+    if state != "InProgress":
+        return False
+    prog = (profile.get("quest_progress") or {}).get(qid)
+    if not prog or not prog.get("steps"):
+        return None
+    step = (prog["steps"] or {}).get(str(check.get("Step", 0)))
+    if not step or step.get("state") != "Active":
+        return False
+    goal_id = check.get("GoalId")
+    if goal_id is None or check.get("Task") is None:
+        return True
+    task = (step.get("tasks") or {}).get(str(check["Task"])) or {}
+    goal = (task.get("goals") or {}).get(str(goal_id))
+    return bool(goal and not goal["complete"])
+
+
 def condition_met(t, check, profile, gd=None, rank_overrides=None):
     """Check one game condition against a save: True, False, or None if we
     can't tell from the save. Used for Mastery Guild tasks AND for the extra
@@ -51,10 +73,10 @@ def condition_met(t, check, profile, gd=None, rank_overrides=None):
         target = strip(check["Component"]["Entity"])
         return profile["skills"].get(target, {}).get("level", 1) >= check["Level"]
     if t == "QuestStepActive" or t == "QuestTaskGoalActive":
-        # The save says if a quest is in progress, not which step: in progress
-        # counts as "maybe" (None); not started or finished means no.
-        state = profile.get("quests", {}).get(strip(check.get("Quest")), "Unstarted")
-        return None if state == "InProgress" else False
+        return quest_step_active(profile, check)
+    if t == "QuestComplete":
+        # Completed (rewards not claimed yet) counts: the game checks the quest is finished
+        return profile.get("quests", {}).get(strip(check.get("Quest")), "Unstarted") in ("Completed", "Claimed")
     if t == "EquipmentItemEquipped":
         item = strip(check.get("Item"))
         return any(v.get("item") == item for v in profile.get("equipment", {}).values())
@@ -359,7 +381,9 @@ def _describe(t, check):
     if t == "EquipmentItemEquipped":
         return f"Wear a {name(check.get('Item'))}"
     if t in ("QuestStepActive", "QuestTaskGoalActive"):
-        return f"Only during quest {strip(check.get('Quest'))} (step {check.get('Step', '?')})"
+        return f"Only during quest {strip(check.get('Quest'))} (step {(check.get('Step') or 0) + 1})"
+    if t == "QuestComplete":
+        return f"Complete the quest {strip(check.get('Quest'))}"
     if t == "EnemyStatistic":
         stat = strip(check.get("Statistic"))
         what = "Slayer task(s) on" if stat == "EnemyTasksCompleted" else "kill(s) of"
@@ -400,6 +424,8 @@ def _short(t, check, in_bank=False):
         return f"Wear: {name(check.get('Item'))}"
     if t in ("QuestStepActive", "QuestTaskGoalActive"):
         return f"Quest only: {strip(check.get('Quest'))}"
+    if t == "QuestComplete":
+        return f"Quest: {strip(check.get('Quest'))}"
     if t == "EnemyStatistic":
         stat = strip(check.get("Statistic"))
         return f"{'Slayer task' if stat == 'EnemyTasksCompleted' else 'Kill'}: {name(check.get('Enemy'))}"
@@ -441,22 +467,25 @@ def check_requirements(action, profile, gd, rank_overrides=None, short=False, co
     reqs += gd.category_reqs.get(strip(action["raw"].get("Category")) or "", None) or []
     status, problems = "ok", []
     # Quest-only actions: the game only shows them during certain quest steps
-    # (DisplayRequirements). The save tells us if a quest is not started,
-    # in progress or done, but not which step, so in-progress counts as OK.
+    # (DisplayRequirements). With the full quest progress from the save we
+    # can tell exactly which step you're on; quest_step_active returns None
+    # (= "maybe") only for saves read without it.
     steps = [q["Data"] for q in action["raw"].get("DisplayRequirements") or []
              if strip(q["Type"]) in ("QuestStepActive", "QuestTaskGoalActive")]
-    if steps:
-        states = {strip(d["Quest"]): profile["quests"].get(strip(d["Quest"]), "Unstarted") for d in steps}
-        if not any(s_ == "InProgress" for s_ in states.values()):
-            qid = next(iter(states))
-            qname = gd.quest_names.get(qid, qid)
-            done = all(s_ in ("Completed", "Claimed") for s_ in states.values())
-            if short:
-                problems.append(f"Quest only: {qname}" + (" (done)" if done else ""))
-            else:
-                problems.append(f"Only available during the quest {qname}"
-                                + (", which you've finished" if done else ", which you haven't started"))
-            status = "locked"
+    if steps and not any(quest_step_active(profile, d) is not False for d in steps):
+        qid = strip(steps[0]["Quest"])
+        qname = gd.quest_names.get(qid, qid)
+        qstate = profile["quests"].get(qid, "Unstarted")
+        done = qstate in ("Completed", "Claimed")
+        if short:
+            problems.append(f"Quest only: {qname}" + (" (done)" if done else ""))
+        elif done:
+            problems.append(f"Only available during the quest {qname}, which you've finished")
+        elif qstate == "InProgress":
+            problems.append(f"Only available during step {steps[0].get('Step', 0) + 1} of the quest {qname}")
+        else:
+            problems.append(f"Only available during the quest {qname}, which you haven't started")
+        status = "locked"
     prev_met = True
     for q in reqs:
         t, check = strip(q["Type"]), q.get("Data") or {}
@@ -472,6 +501,9 @@ def check_requirements(action, profile, gd, rank_overrides=None, short=False, co
         else:
             text = _describe(t, check)
             text = f"Equip {text} (it's in your bank)" if in_bank else text
+        if t == "QuestComplete" and gd is not None:      # quest name instead of 'MQ8'
+            qid = strip(check.get("Quest"))
+            text = text.replace(qid, gd.quest_names.get(qid, qid))
         if t == "AgilityCourseStatistic":
             extra = _course_time(check, profile, course_laps)
             text += f" ({extra})" if extra else ""

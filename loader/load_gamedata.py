@@ -254,7 +254,8 @@ def main(extract_path: str):
         merged = defaultdict(int)
         for x in rw.get("Items", []):
             merged[(strip(x["Item"]), False)] += x["Quantity"]
-        for x in rw.get("Currencies", []):
+        # The game data uses both "Currencies" and "Currency" for this list
+        for x in (rw.get("Currencies") or []) + (rw.get("Currency") or []):
             merged[(strip(x["Currency"]), True)] += x["Quantity"]
         rewards += [(q["Id"], rid, is_cur, qty) for (rid, is_cur), qty in merged.items()]
         reqs += parse_requirements("quest", q["Id"], q.get("Requirements"))
@@ -348,6 +349,15 @@ def main(extract_path: str):
         for o in objects.get(kind, []):
             combat.append((kind, o["Id"], item_name(o.get("DisplayName")) if o.get("DisplayName") else None,
                            json.dumps(o)))
+    # Quests for the Quests page: the full task/goal structure, minus the
+    # dialogue (story spoilers, and the page doesn't show it)
+    for q in objects.get("Quest", []):
+        lean = {k: v for k, v in q.items() if k not in ("CompletionDialogue",)}
+        lean["Steps"] = [{k: v for k, v in st.items() if k != "Dialogue"} for st in q.get("Steps", [])]
+        combat.append(("Quest", q["Id"], q.get("DisplayName"), json.dumps(lean)))
+    for c in objects.get("QuestCategory", []):
+        combat.append(("QuestCategory", c["Id"], item_name(c.get("DisplayName")) if c.get("DisplayName") else c["Id"],
+                       json.dumps(c)))
     for it in objects["Item"]:
         caps = it.get("Capabilities") or {}
         if "MelvorBase:Equipment" in caps:
