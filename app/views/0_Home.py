@@ -34,8 +34,9 @@ with st.container(border=True):
     st.subheader("Start here")
     a, b = st.columns(2)
     a.markdown(
-        "**1. Load your save** (below). Either upload your `.sav` file, or copy your save string "
-        "from the game's save export option and paste it in. Without a save you still get base rates.\n\n"
+        "**1. Load your save** (below). Either upload your `.sav` file, or in the game click the "
+        "**☰ menu** (top right, next to Character) → **Copy Save String to Clipboard**, then paste it "
+        "into the Paste save string tab. Without a save you still get base rates.\n\n"
         "**2. Pick a skill on the left** (on a phone, tap the arrow at the top left). Each skill has "
         "its own page: your level and time to the next one, then every action ranked by fastest XP, "
         "best GP or cheapest XP, split into the game's own areas and categories.")
@@ -68,6 +69,7 @@ with tab_file:
         except Exception as e:  # noqa: BLE001
             st.error(f"Couldn't read that save ({e}). Is it a Melvor Idle 2 .sav file?")
 with tab_text:
+    st.caption("In the game: the ☰ menu at the top right (next to Character) → Copy Save String to Clipboard.")
     text = st.text_area("Save string", height=120, placeholder="Paste the save string here...",
                         label_visibility="collapsed")
     # Not disabled while empty: a pasted value only reaches the app when the box loses
