@@ -334,7 +334,7 @@ SKILL_PAGES = {}
 
 def skill_target(skill):
     """Which page a skill in the list opens."""
-    if skill in SKILL_GROUPS["Combat"]:
+    if skill in SKILL_GROUPS["Combat"] and skill != "Prayer":
         return "views/7_Combat.py"
     if skill == "Ranching":
         return "views/6_Ranch_planner.py"
@@ -342,12 +342,14 @@ def skill_target(skill):
         return "views/5_Astrology.py"
     if skill == "Cooking":
         return "views/8_Cooking_planner.py"
+    if skill == "Prayer":
+        return "views/13_Prayer.py"
     return SKILL_PAGES.get(skill, "views/1_Skill_rates.py")
 
 
 def open_skill(skill):
     """Jump to a skill's page (used by the skill list and the All skills table)."""
-    if skill in SKILL_GROUPS["Combat"]:
+    if skill in SKILL_GROUPS["Combat"] and skill != "Prayer":
         st.session_state["combat_train"] = skill
     st.switch_page(skill_target(skill))
 
@@ -358,7 +360,7 @@ def _selected_skill():
     page = _CURRENT["page"]
     if page == "Combat":
         return st.session_state.get("combat_train")
-    return {"Ranch planner": "Ranching", "Astrology": "Astrology", "Cooking": "Cooking"}.get(page)
+    return {"Ranch planner": "Ranching", "Astrology": "Astrology", "Cooking": "Cooking", "Prayer": "Prayer"}.get(page)
 
 
 def _xp_share(skill_row):
@@ -502,29 +504,42 @@ def _shop_and_quests():
     return provides.to_dict("records"), costs.to_dict("records"), quests.to_dict("records")
 
 
-def _combat_rows(cd):
-    """Enemy and dungeon rows for your gear: the Combat page's chosen setup
-    if you've picked one there, otherwise what you're wearing."""
+def combat_setup(cd):
+    """Your combat setup: the Combat page's chosen gear if you've picked one
+    there, otherwise what you're wearing. Returns (setup dict, None) or
+    (None, reason). setup = {loadout, stance, spell, mods, xp_mods, where}."""
     from planner import combat as cb
     prof = profile()
     if not prof:
-        return None, None, "Load your save to see kill rates."
+        return None, "Load your save to see kill rates."
     gd = game_data()[0]
-    setup = st.session_state.get("combat_setup")
-    loadout = setup["loadout"] if setup else {s: v["item"] for s, v in prof.get("equipment", {}).items()
-                                              if v.get("item") in cd.items}
+    chosen = st.session_state.get("combat_setup")
+    loadout = chosen["loadout"] if chosen else {s: v["item"] for s, v in prof.get("equipment", {}).items()
+                                                if v.get("item") in cd.items}
     if not loadout.get("Weapon"):
-        return None, None, "Equip a weapon (or use the Combat page's optimiser) to see kill rates."
-    stance = (setup or {}).get("stance") or cd.weapon_stances(loadout["Weapon"])[0]
-    spell = (setup or {}).get("spell")
+        return None, "Equip a weapon (or use the Combat page's optimiser) to see kill rates."
+    stance = (chosen or {}).get("stance") or cd.weapon_stances(loadout["Weapon"])[0]
+    spell = (chosen or {}).get("spell")
     if spell is None and cd.weapon_style(loadout["Weapon"]) == "Magic":
         spells = cb.spells_for(cd, loadout["Weapon"], prof)
         spell = spells[0] if spells else None
     mods, xp_mods = cb.profile_mods(gd, prof, rank_overrides())
-    enemies = cb.enemy_table(cd, gd, prof, loadout, stance, spell, (), mods, xp_mods, only_open=False)
-    dungeons = cb.dungeon_table(cd, gd, prof, loadout, stance, spell, (), mods, xp_mods)
-    where = "the gear you picked on the Combat page" if setup else "what you're wearing"
-    return enemies, dungeons, f"Enemy and dungeon rates use {where}, no prayers."
+    where = "the gear you picked on the Combat page" if chosen else "what you're wearing"
+    return {"loadout": loadout, "stance": stance, "spell": spell, "mods": mods, "xp_mods": xp_mods,
+            "where": where}, None
+
+
+def _combat_rows(cd):
+    """Enemy and dungeon rows for your gear (see combat_setup)."""
+    from planner import combat as cb
+    setup, why = combat_setup(cd)
+    if not setup:
+        return None, None, why
+    gd, prof = game_data()[0], profile()
+    args = (setup["loadout"], setup["stance"], setup["spell"], (), setup["mods"], setup["xp_mods"])
+    enemies = cb.enemy_table(cd, gd, prof, *args, only_open=False)
+    dungeons = cb.dungeon_table(cd, gd, prof, *args)
+    return enemies, dungeons, f"Enemy and dungeon rates use {setup['where']}, no prayers."
 
 
 def item_sources():

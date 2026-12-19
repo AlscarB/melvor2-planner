@@ -362,6 +362,13 @@ def main(extract_path: str):
     for o in objects.get("FarmingPlot", []):
         combat.append(("FarmingPlot", o["Id"], item_name(o.get("DisplayName")) if o.get("DisplayName") else o["Id"],
                        json.dumps({k: o.get(k) for k in ("Category", "Costs", "Requirements")})))
+    # Items you can bury for Prayer points (bones, ashes, Magic Dust)
+    for it in objects.get("Item", []):
+        bury = (it.get("Capabilities") or {}).get("MelvorBase:Bury") or {}
+        gain = bury.get("CurrencyGain") or {}
+        if (gain.get("Currency") or "").endswith("PrayerPoints"):
+            combat.append(("Buryable", it["Id"], item_name(it.get("DisplayName")) if it.get("DisplayName") else it["Id"],
+                           json.dumps({"Points": gain.get("Quantity", 0)})))
     # Toolbelt items that get used up (Sightings Logs per Mining hit, Lockpicks
     # per chest...) so the Money page knows when an action eats a limited item
     for it in objects.get("Item", []):
