@@ -314,6 +314,35 @@ CREATE TABLE guild_bonus (
 -- ---------------------------------------------------------------------
 -- Patch history (kept between loads) - feeds the patch diff tracker
 -- ---------------------------------------------------------------------
+-- Every game object per version (compact JSON, visual fields removed),
+-- what changed between versions, and when each version was first loaded.
+-- Kept between loads like action_history. See planner/patchdiff.py.
+CREATE TABLE IF NOT EXISTS version_log (
+    version      VARCHAR(40) NOT NULL PRIMARY KEY,
+    first_loaded DATETIME    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS object_snapshot (
+    version   VARCHAR(40)  NOT NULL,
+    kind      VARCHAR(60)  NOT NULL,              -- game object type, e.g. 'Item', 'Enemy'
+    object_id VARCHAR(120) NOT NULL,
+    name      VARCHAR(160) NOT NULL,
+    body      MEDIUMTEXT   NOT NULL,              -- compact JSON
+    PRIMARY KEY (version, kind, object_id)
+);
+
+CREATE TABLE IF NOT EXISTS patch_change (
+    from_version VARCHAR(40)  NOT NULL,
+    to_version   VARCHAR(40)  NOT NULL,
+    area         VARCHAR(30)  NOT NULL,           -- Skills, Combat, Items, Shop, Quests...
+    kind         VARCHAR(60)  NOT NULL,
+    object_id    VARCHAR(120) NOT NULL,
+    name         VARCHAR(160) NOT NULL,
+    change_type  VARCHAR(10)  NOT NULL,           -- new / removed / changed
+    fields_json  MEDIUMTEXT   NOT NULL,           -- [{path, old, new}]
+    PRIMARY KEY (from_version, to_version, kind, object_id)
+);
+
 CREATE TABLE IF NOT EXISTS action_history (
     version   VARCHAR(40)  NOT NULL,
     action_id VARCHAR(120) NOT NULL,

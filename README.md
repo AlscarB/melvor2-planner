@@ -55,6 +55,7 @@ extract your own copy (steps below).
 | Item finder: every source (skills, enemies, dungeons, chests, shop, quests) and make-it-from-scratch chains; Grain Mill; no reboot needed after code pushes | Done (batch 9) |
 | Quests page: status, step/task progress from the save, how-to and time left per task, rewards and unlocks; quest-complete requirements now checked | Done (batch 10) |
 | Missing bonuses: Woodcutting instant cut / weak spot / double damage, Farming pests and disease, Thieving stun avoidance / stage skip / same-area steals, Mining stone and essence, situational combat bonuses (Slayer task, area, style, stance, prayer, spell) | Done (batch 11a) |
+| Patch notes page: snapshot of the game data per version, field-by-field changes (lists matched by content, visual-only fields ignored), Affects me filter; Farming setup box (watering, compost, flowers) | Done (batch 11b) |
 | Website (Streamlit): rates, action detail, item sources, Astrology advisor | Done (batch 3) |
 
 ## Setup (Windows, PowerShell)

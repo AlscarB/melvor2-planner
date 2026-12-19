@@ -74,6 +74,8 @@ for key, value in r["extra"].items():
     if key == "obstacles":
         obstacles = value
         continue
+    if key in ("harvest", "loss", "pest", "disease"):
+        continue                       # Farming: already shown in the harvest line above
     label = EXTRA_LABELS.get(key) or (key.replace("_xp_per_hr", " technique XP per hour").replace("_", " ").capitalize())
     if key == "main_technique":
         label = "Main technique (gets full technique XP, others in the course get 25%)"

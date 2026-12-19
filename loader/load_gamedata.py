@@ -24,7 +24,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from planner import mechanics as m          # noqa: E402
 from planner.mechanics import strip         # noqa: E402
 from planner.db import connect              # noqa: E402
-from planner import synthetic               # noqa: E402
+from planner import synthetic, patchdiff    # noqa: E402
 
 # Skill groups as they appear in the game's sidebar
 SKILL_GROUPS = {
@@ -413,6 +413,31 @@ def main(extract_path: str):
                  [(version, a[0], a[6], a[7], a[9]) for a in actions])
             cur.execute("INSERT INTO data_version VALUES (%s,%s,%s,%s)",
                         (version, datetime.datetime.now(), len(items), len(actions)))
+
+            # Patch notes: snapshot every game object for this version, then
+            # compare with the previous version that was loaded
+            print("Saving the patch-notes snapshot...")
+            snap = patchdiff.snapshot(package["Objects"])
+            cur.execute("DELETE FROM object_snapshot WHERE version = %s", (version,))
+            bulk(cur, "INSERT INTO object_snapshot VALUES (%s,%s,%s,%s,%s)",
+                 [(version, k, i, n, b) for k, i, n, b in snap], chunk=200)
+            cur.execute("INSERT IGNORE INTO version_log VALUES (%s,%s)", (version, datetime.datetime.now()))
+            cur.execute("SELECT version FROM version_log WHERE version <> %s "
+                        "ORDER BY first_loaded DESC LIMIT 1", (version,))
+            prev = cur.fetchone()
+            if prev:
+                prev = prev[0]
+                cur.execute("SELECT kind, object_id, name, body FROM object_snapshot WHERE version = %s", (prev,))
+                old = {(k, i): (n, b) for k, i, n, b in cur.fetchall()}
+                new = {(k, i): (n, b) for k, i, n, b in snap}
+                found = patchdiff.changes(old, new)
+                cur.execute("DELETE FROM patch_change WHERE from_version = %s AND to_version = %s", (prev, version))
+                bulk(cur, "INSERT INTO patch_change VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                     [(prev, version, c["area"], c["kind"], c["id"], c["name"], c["type"],
+                       json.dumps(c["fields"], default=str)) for c in found], chunk=200)
+                print(f"Patch notes {prev} -> {version}: {len(found)} things changed")
+            else:
+                print("Patch notes: first version loaded, nothing to compare with yet")
 
             print("Creating views...")
             run_sql_file(cur, PROJECT_ROOT / "sql" / "views.sql")
