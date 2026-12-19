@@ -466,6 +466,45 @@ def parse_hunting_animals(r: Reader, animal_ids):
     return out
 
 
+PLOT_STATES = {0: "Locked", 1: "Empty", 2: "Growing", 3: "Grown", 4: "Regrowing", 5: "ProvidingBonus"}
+
+
+def parse_farm_plots(r: Reader):
+    """Entities/Farming/FarmingPassiveComponent.cs WriteTo ends with
+    count, then (plot id, region) per plot. Each region is
+    ActiveFarmingPlot.WriteTo: watered, autoPlant, autoHarvest, autoCompost,
+    autoWater (bools), then has-selected-recipe + id, has-selected-compost
+    + id, has-current-compost + id, then the state as int32 (PlotState).
+    The parts before the plot list (base component, category, timer queue)
+    vary in size, so we find the list by scanning for plot entries whose
+    region starts with five real bools. Returns {plot id: {...}}."""
+    b, end = r.b, r.end
+    out = {}
+    i = r.i
+    while i < end - 6:
+        n = b[i]
+        if 11 < n < 0x80 and b[i + 1:i + 12] == b"MelvorBase:" and i + 1 + n + 4 <= end:
+            name = b[i + 1:i + 1 + n].decode("utf-8", "replace")
+            length = int.from_bytes(b[i + 1 + n:i + 5 + n], "little", signed=True)
+            start = i + 5 + n
+            if 9 <= length <= 4096 and start + length <= end and all(x in (0, 1) for x in b[start:start + 5]):
+                try:
+                    sub = Reader(b, start, start + length)
+                    flags = [sub.bool() for _ in range(5)]
+                    recipe = sub.id() if sub.bool() else None
+                    chosen_compost = sub.id() if sub.bool() else None
+                    compost = sub.id() if sub.bool() else None
+                    state = PLOT_STATES.get(sub.int32(), "Unknown")
+                    out[name.split(":", 1)[1]] = {"state": state, "watered": flags[0], "recipe": recipe,
+                                                  "compost": compost or chosen_compost}
+                    i = start + length
+                    continue
+                except Exception:  # noqa: BLE001 - not a plot entry after all
+                    pass
+        i += 1
+    return out
+
+
 def parse_ranch(r: Reader):
     """Entities/Ranching: RanchingPassiveComponent.cs -> ActiveRanchingLand.cs
     -> ActiveRanchingEnclosure.cs -> ActiveRanchingAnimal.cs.
@@ -573,7 +612,7 @@ def read_save_bytes(raw: bytes) -> dict:
                "astrology": {}, "shop": {}, "quests": {}, "quest_progress": {}, "equipment": {},
                "bank": {}, "wallet": {}, "value_stats": {}, "item_stats": {},
                "techniques": {}, "agility_shortcuts": set(), "hunting_journal": {},
-               "hunting_settings": {}, "ranch": [], "slayer": {}, "errors": safe.errors}
+               "hunting_settings": {}, "ranch": [], "slayer": {}, "farm_plots": {}, "errors": safe.errors}
 
     for name, reg in modules.items():
         # A module's parts are named chunks. Some modules end with an extra
@@ -586,6 +625,8 @@ def read_save_bytes(raw: bytes) -> dict:
         if "Experience" in parts:
             xp = parts["Experience"].double()
             profile["skills"][name] = {"xp": xp, "level": xp_to_level(xp)}
+        if name == "Farming" and "Passive" in parts:
+            profile["farm_plots"] = safe(lambda p=parts: parse_farm_plots(p["Passive"]), {})
         if "Toolbelt" in parts:
             profile["toolbelt"][name] = safe(lambda p=parts: parse_toolbelt(p["Toolbelt"]), {})
         if "Pets" in parts:

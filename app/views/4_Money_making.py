@@ -16,7 +16,7 @@ import pandas as pd
 import streamlit as st
 
 from common import (setup_page, sidebar_status, game_data, rates, profile, gp, need_save_note,
-                    item_sources, farm_setup_box, rank_overrides)
+                    item_sources, farm_setup_box, rank_overrides, farm_plot_counts, _save_token)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
 from planner import money as mo
 from planner.bonus_engine import my_ranch
@@ -86,12 +86,12 @@ if picked:
     kind, target = active[picked[0]]["link"]
     if kind == "action":
         st.session_state["detail_action"] = target
-        st.switch_page("pages/2_Action_detail.py")
+        st.switch_page("views/2_Action_detail.py")
     elif kind == "item":
         st.session_state["source_item"] = target
-        st.switch_page("pages/3_Item_finder.py")
+        st.switch_page("views/3_Item_finder.py")
     else:
-        st.switch_page("pages/7_Combat.py")
+        st.switch_page("views/7_Combat.py")
 
 # ---------------------------------------------------------------------
 # 2. Limited stock
@@ -123,15 +123,19 @@ passive = mo.passive_rows(rates(), ranch)
 
 total_plots, _ = mo.plot_counts(gd)
 st.subheader("Farming")
-st.caption("The save doesn't tell the planner how many plots you've bought yet, so set them here.")
-if "money_plots" not in st.session_state:
-    st.session_state["money_plots"] = {cat: 1 for cat in total_plots if cat not in ("CompostBins", "Flowers")}
-plots = st.session_state["money_plots"]
+owned = farm_plot_counts()
+if owned is None:
+    st.caption("Load your save to fill in how many plots you've bought. Until then each type counts as 1.")
+else:
+    st.caption("Plot counts come from your save. Change them to plan for plots you'll buy.")
+plots = {}
 best_farm = {c: f for c, f in passive["best_farm"].items() if f["gp_hr"] > 0}
 cols = st.columns(max(1, len(best_farm)))
 for col, (cat, f) in zip(cols, sorted(best_farm.items(), key=lambda kv: -kv[1]["gp_hr"])):
     name = plot_name(cat)
-    plots[cat] = col.number_input(f"{name} plots", 0, total_plots.get(cat, 10), plots.get(cat, 1), key=f"plots_{cat}")
+    start = owned.get(cat, 0) if owned is not None else 1
+    plots[cat] = col.number_input(f"{name} plots", 0, total_plots.get(cat, 10), start,
+                                  key=f"plots_{cat}_{_save_token()}")
     col.caption(f"Best: **{f['method']}**, {gp(f['gp_hr'])}/hr per plot ({f['grow_hrs']:.1f} hr grow)")
 if not best_farm:
     st.info("No crop makes money for you yet.")

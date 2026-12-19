@@ -32,7 +32,7 @@ if skill == "Farming":
 if skill == "Ranching":
     st.info("Ranching is passive (it runs while you train other skills), so these rates are per animal. "
             "The **Ranch planner** page compares full enclosures and checks your ranch's food and upkeep.")
-    st.page_link("pages/6_Ranch_planner.py", label="Open the Ranch planner", icon="🐄")
+    st.page_link("views/6_Ranch_planner.py", label="Open the Ranch planner", icon="🐄")
 
 rank_options = ["Fastest XP", "Most GP", "Cheapest XP (XP per GP spent)"]
 if skill == "Agility":
@@ -57,12 +57,37 @@ def tech_xp(r):
     return r["extra"].get(f"{main}_xp_per_hr", 0) if main else 0
 
 
+def group_of(r):
+    """The game's own grouping for a skill's actions: Fishing areas, Crafting
+    categories, Thieving districts, Agility training grounds..."""
+    if skill == "Agility":
+        return ground(r)
+    c = r["category"] or "Other"
+    return gd.category_names.get(c) or re.sub(r"(?<=[a-z])(?=[A-Z])", " ", c)
+
+
+# ---- Sub-sections (the game's areas / categories) -----------------------
+skill_rows_all = [r for r in all_rates if r["skill"] == skill]
+groups = {}
+for r in skill_rows_all:
+    groups.setdefault(group_of(r), []).append(r)
+# Same order as the game: lowest level first
+order = sorted(groups, key=lambda g: (min(r["level_req"] or 0 for r in groups[g]), g))
 ground_pick = "All"
-if skill == "Agility":
-    grounds = sorted({ground(r) for r in all_rates if r["skill"] == "Agility"})
-    ground_pick = st.selectbox("Training grounds", ["All"] + grounds,
-                               help="Each technique has its own grounds. Arenas, trails and night sprints "
-                                    "give Agility XP and rewards but no technique XP.")
+if len(order) > 1:
+    has_save = profile() is not None
+
+    def group_label(g):
+        if g == "All":
+            return "All"
+        if not has_save:
+            return g
+        rows_g = groups[g]
+        return f"{g} ({sum(r['unlock'] in ('ok', 'equip') for r in rows_g)}/{len(rows_g)})"
+    ground_pick = st.segmented_control(
+        "Area / category", ["All"] + order, default="All", format_func=group_label,
+        key=f"group_{skill}", help="The game's own groups for this skill. The numbers are how many "
+                                   "you've unlocked out of the total.") or "All"
 
 f1, f2 = st.columns(2)
 only_can_do = f1.toggle("Only what I can do now", value=profile() is not None, disabled=profile() is None,
@@ -74,9 +99,9 @@ hide_limited = f2.toggle("Hide recipes needing boss drops / one-off items", valu
                               "They can look amazing on paper but you can't repeat them for an hour.")
 
 # ---- Build the table ---------------------------------------------------
-rows = [r for r in all_rates if r["skill"] == skill]
+rows = list(skill_rows_all)
 if ground_pick != "All":
-    rows = [r for r in rows if ground(r) == ground_pick]
+    rows = [r for r in rows if group_of(r) == ground_pick]
 if only_can_do:
     rows = [r for r in rows if r["unlock"] in ("ok", "equip")]
 if hide_limited:
@@ -208,6 +233,6 @@ if skill == "Agility" and profile():
 picked = event.selection.rows if event and event.selection else []
 if picked:
     st.session_state["detail_action"] = rows[picked[0]]["action_id"]
-    st.switch_page("pages/2_Action_detail.py")
+    st.switch_page("views/2_Action_detail.py")
 
 sidebar_status()

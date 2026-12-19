@@ -6,6 +6,8 @@ backgroundColor = "#1b1610"         # dark brown
 secondaryBackgroundColor = "#2a2218"
 textColor = "#eadfc8"
 font = "sans serif"
+borderColor = "#3d3020"             # thin panel borders, like the game's cards
+linkColor = "#f0c860"
 
 [server]
 maxUploadSize = 20                  # MB; saves are ~150 KB

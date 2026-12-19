@@ -153,12 +153,51 @@ def rates():
 # (they change every time you plant)
 # ---------------------------------------------------------------------
 
+def _save_token():
+    """Changes whenever a different save is loaded (or none)."""
+    return st.session_state.get("_loaded_name") or str(len(st.session_state.get("save_raw") or b""))
+
+
+def _farm_from_save():
+    """Your farm as the save has it: watered if most growing crops are,
+    the compost used most, and flowers that are fully grown (giving their bonus).
+    None if the save has no farm plots."""
+    plots = (profile() or {}).get("farm_plots") or {}
+    crops = [v for v in plots.values() if v["state"] in ("Growing", "Grown", "Regrowing")
+             and not v["recipe"] in _farm_data()["Flowers"] and v["recipe"] != "Compost"]
+    if not plots:
+        return None
+    composts = [v["compost"] for v in crops if v["compost"]]
+    return {"watered": sum(v["watered"] for v in crops) * 2 >= len(crops) if crops else True,
+            "compost": max(set(composts), key=composts.count) if composts else _best_compost(),
+            "flowers": sorted({v["recipe"] for v in plots.values() if v["state"] == "ProvidingBonus"
+                               and v["recipe"] in _farm_data()["Flowers"]})}
+
+
 def farm_setup():
     """{"watered": bool, "compost": item id or None, "flowers": [recipe ids]}.
-    Defaults: plots watered, the best compost you have in your bank, no flowers."""
-    if "farm_setup" not in st.session_state:
-        st.session_state["farm_setup"] = {"watered": True, "compost": _best_compost(), "flowers": []}
+    Defaults come from your save's plots (watering, compost, grown flowers);
+    without one: plots watered, the best compost in your bank, no flowers."""
+    token = _save_token()
+    if st.session_state.get("_farm_setup_for") != token:
+        st.session_state["farm_setup"] = _farm_from_save() or {"watered": True, "compost": _best_compost(),
+                                                               "flowers": []}
+        st.session_state["_farm_setup_for"] = token
     return st.session_state["farm_setup"]
+
+
+def farm_plot_counts():
+    """{plot type: plots you've bought} from the save, or None without one."""
+    plots = (profile() or {}).get("farm_plots") or {}
+    if not plots:
+        return None
+    info = game_data()[0].combat.get("FarmingPlot") or {}
+    out = {}
+    for pid, v in plots.items():
+        cat = (info.get(pid) or {}).get("Category", "").split(":", 1)[-1]
+        if cat and v["state"] != "Locked":
+            out[cat] = out.get(cat, 0) + 1
+    return out
 
 
 def _farm_data():
@@ -255,13 +294,102 @@ def setup_page(title, icon_emoji):
     """Same look on every page. Call first on each page, and call
     sidebar_status() last (so it reflects a save loaded on this click)."""
     _refresh_planner()
+    _CURRENT["page"] = title
     st.set_page_config(page_title=f"{title} | {SITE_NAME}", page_icon=icon_emoji, layout="wide")
     st.markdown(THEME_CSS, unsafe_allow_html=True)
 
 
+# ---------------------------------------------------------------------
+# Skill list in the sidebar, like Melvor's
+# ---------------------------------------------------------------------
+FEEDBACK_URL = "https://github.com/AlscarB/melvor2-planner/issues"
+
+# Same groups and order as the game's sidebar
+SKILL_GROUPS = {
+    "Combat": ["Attack", "Strength", "Defence", "Hitpoints", "Ranged", "Magic", "Prayer", "Slayer"],
+    "Passive": ["Farming", "Ranching"],
+    "Non-Combat": ["Woodcutting", "Firemaking", "Fishing", "Cooking", "Mining", "Smithing", "Fletching",
+                   "Crafting", "Runecrafting", "Hunting", "Beastcrafting", "Astrology", "Herblore",
+                   "Thieving", "Agility"],
+}
+# Stand-in icons until Games by Malcs gives permission for the real ones
+SKILL_EMOJI = {
+    "Attack": "🗡️", "Strength": "💪", "Defence": "🛡️", "Hitpoints": "❤️", "Ranged": "🏹", "Magic": "🔮",
+    "Prayer": "✨", "Slayer": "💀", "Farming": "🌱", "Ranching": "🐄", "Woodcutting": "🌲",
+    "Firemaking": "🔥", "Fishing": "🐟", "Cooking": "🍳", "Mining": "⛏️", "Smithing": "🔨",
+    "Fletching": "🪶", "Crafting": "🧵", "Runecrafting": "🌀", "Hunting": "🪤", "Beastcrafting": "🦴",
+    "Astrology": "⭐", "Herblore": "🌿", "Thieving": "🥷", "Agility": "🏃",
+}
+COMBAT_STYLE = {"Attack": "Melee", "Strength": "Melee", "Defence": "Melee", "Ranged": "Ranged", "Magic": "Magic"}
+
+# Filled in by Home.py (the router) before each page runs, so the skill list
+# sits at the top of the sidebar but is drawn last (with this click's state)
+_CURRENT = {"page": None}
+_SIDEBAR = {"slot": None}
+
+
+def skill_target(skill):
+    """Which page a skill in the list opens."""
+    if skill in SKILL_GROUPS["Combat"]:
+        return "views/7_Combat.py"
+    if skill == "Ranching":
+        return "views/6_Ranch_planner.py"
+    if skill == "Astrology":
+        return "views/5_Astrology.py"
+    return "views/1_Skill_rates.py"
+
+
+def _selected_skill():
+    page = _CURRENT["page"]
+    if page == "Skill rates":
+        return st.session_state.get("rates_skill")
+    if page == "Combat":
+        return st.session_state.get("combat_train")
+    return {"Ranch planner": "Ranching", "Astrology": "Astrology"}.get(page)
+
+
+def _xp_share(skill_row):
+    """How far through the current level (0 to 1), 1 at level 99."""
+    from planner.save_reader import _XP_TABLE
+    lvl, xp = skill_row["level"], skill_row["xp"]
+    if lvl >= 99:
+        return 1.0
+    lo, hi = _XP_TABLE[lvl - 1], _XP_TABLE[lvl]
+    return max(0.0, min(1.0, (xp - lo) / (hi - lo))) if hi > lo else 0.0
+
+
+def skill_list():
+    """Melvor-style skill list: grouped, your level out of 99 and an XP bar.
+    Clicking opens that skill's page. The selected skill is green, like the game."""
+    slot = _SIDEBAR["slot"]
+    box = slot if slot is not None else st.sidebar
+    skills = (profile() or {}).get("skills", {})
+    picked = _selected_skill()
+    clicked = None
+    with box.container(key="skill_list"):
+        for group, names in SKILL_GROUPS.items():
+            st.markdown(f'<div class="skill-group">{group}</div>', unsafe_allow_html=True)
+            for name in names:
+                row = skills.get(name)
+                level = f"  ·  **{row['level']}**/99" if row else ""
+                if st.button(f"{SKILL_EMOJI[name]} {name}{level}", key=f"sk_{name}", width="stretch",
+                             type="primary" if name == picked else "secondary"):
+                    clicked = name
+                if row:
+                    st.markdown(f'<div class="xpbar"><div style="width:{_xp_share(row) * 100:.0f}%"></div></div>',
+                                unsafe_allow_html=True)
+    if clicked:
+        if clicked in SKILL_GROUPS["Combat"]:
+            st.session_state["combat_train"] = clicked
+        else:
+            st.session_state["rates_skill"] = clicked
+        st.switch_page(skill_target(clicked))
+
+
 def sidebar_status():
-    """Save status and credits in the sidebar."""
+    """Skill list (top of the sidebar), save status and credits."""
     gd, _ = game_data()
+    skill_list()
     with st.sidebar:
         p = profile()
         if p:
@@ -269,7 +397,8 @@ def sidebar_status():
             st.success(f"Save loaded: total level {total:,}")
         else:
             st.info("No save loaded: showing base rates. Load one on the Home page.")
-        st.caption(f"Game data v{gd.version}. Unofficial fan site, not affiliated with Games by Malcs.")
+        st.caption(f"Game data v{gd.version}. Unofficial fan site, not affiliated with Games by Malcs. "
+                   f"[Report a problem or suggest something]({FEEDBACK_URL})")
 
 
 def pretty_stat(name):
@@ -285,14 +414,47 @@ def need_save_note():
                    "Load your save on the Home page to see your own.")
 
 
-# Dark brown and gold, loosely matching the game's UI
+# Dark brown, gold and green, loosely matching the game's UI (see config.toml too)
 THEME_CSS = """
 <style>
   h1, h2, h3 { color: #f0c860 !important; letter-spacing: .3px; }
   [data-testid="stMetricValue"] { color: #f0c860; }
-  [data-testid="stSidebar"] { border-right: 2px solid #4a3a22; }
-  div[data-testid="stExpander"] { border: 1px solid #4a3a22; border-radius: 8px; }
   .muted { color: #a89878; font-size: .9rem; }
+
+  /* Panels with a thin border, like the game's cards */
+  [data-testid="stSidebar"] { border-right: 2px solid #3d3020; background: #15120e; }
+  div[data-testid="stExpander"] { border: 1px solid #4a3a22; border-radius: 6px; background: #211b14; }
+  [data-testid="stDataFrame"] { border: 1px solid #3d3020; border-radius: 6px; }
+  [data-testid="stMetric"] { background: #211b14; border: 1px solid #3d3020; border-radius: 6px;
+                             padding: .5rem .75rem; }
+
+  /* Main action buttons green, like the game's Create / Eat buttons */
+  button[kind="primary"] { background: #2f7d32 !important; border-color: #43a047 !important;
+                           color: #fff !important; }
+  button[kind="primary"]:hover { background: #388e3c !important; }
+
+  /* Locked / can't do: the game's red-orange */
+  .locked { color: #e8613c; font-weight: 600; }
+
+  /* Skill list */
+  .st-key-skill_list { gap: 0 !important; }
+  .st-key-skill_list .skill-group { color: #a89878; font-size: .8rem; padding: .7rem 0 .3rem .5rem; }
+  .st-key-skill_list button { justify-content: flex-start !important; min-height: 0; padding: .15rem .5rem;
+                              border: none; background: transparent; }
+  .st-key-skill_list button > div, .st-key-skill_list button [data-testid="stMarkdownContainer"] {
+      justify-content: flex-start !important; text-align: left !important; width: 100%; }
+  .st-key-skill_list [data-testid="stElementContainer"] { margin: 0 !important; }
+  .st-key-skill_list button:hover { background: #2a2218; }
+  .st-key-skill_list button p { font-size: .9rem; }
+  .st-key-skill_list .xpbar { height: 3px; background: #2a2218; margin: 0 .5rem .25rem .5rem; border-radius: 2px; }
+  .st-key-skill_list .xpbar div { height: 3px; background: #3fa9f5; border-radius: 2px; }
+
+  /* Phones: tighter padding, tables scroll sideways instead of squashing */
+  @media (max-width: 640px) {
+    .block-container { padding: 1rem .6rem !important; }
+    h1 { font-size: 1.7rem !important; }
+    [data-testid="stMetricValue"] { font-size: 1.3rem; }
+  }
 </style>
 """
 

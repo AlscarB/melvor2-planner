@@ -10,7 +10,8 @@ All maths is in planner/combat.py (copied from the game's code).
 import pandas as pd
 import streamlit as st
 
-from common import setup_page, sidebar_status, game_data, profile, rank_overrides, icon, item_name, gp, need_save_note
+from common import (setup_page, sidebar_status, game_data, profile, rank_overrides, icon, item_name, gp,
+                    need_save_note, COMBAT_STYLE)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
 from planner import combat as cb
 
@@ -76,11 +77,16 @@ with tab_gear:
         st.info("Load your save on the Home page: the optimiser picks from the gear in your bank.")
     else:
         c1, c2, c3, c4 = st.columns([3, 3, 3, 4])
-        style = c1.radio("Style", ["Melee", "Ranged", "Magic"], horizontal=True)
+        # Clicking Attack / Ranged / Magic... in the skill list picks the style and skill to train
+        want = st.session_state.get("combat_train")
+        styles = ["Melee", "Ranged", "Magic"]
+        style = c1.radio("Style", styles, horizontal=True,
+                         index=styles.index(COMBAT_STYLE[want]) if want in COMBAT_STYLE else 0)
         # Which skill to level: only the ones this style's stances can train
         trainable = {"Melee": ["Attack", "Strength", "Defence"], "Ranged": ["Ranged", "Strength", "Defence"],
                      "Magic": ["Magic", "Defence"]}[style]
-        train_pick = c2.selectbox("Train", ["Any (most combat XP)"] + trainable,
+        train_opts = ["Any (most combat XP)"] + trainable
+        train_pick = c2.selectbox("Train", train_opts, index=train_opts.index(want) if want in trainable else 0,
                                   help="Only counts XP for this skill, and only uses stances that train it "
                                        "(e.g. Defence -> Block for melee).")
         train = None if train_pick.startswith("Any") else train_pick
