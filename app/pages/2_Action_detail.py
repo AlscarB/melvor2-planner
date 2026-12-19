@@ -68,6 +68,7 @@ EXTRA_LABELS = {
     "rare_species_chance": "Rare species chance per catch",
     "journal_level": "Your journal level for this animal",
     "trap_attempts_per_catch": "Trap attempts per catch",
+    "hits_per_ore": "Hits per ore (average)",
 }
 obstacles = None
 for key, value in r["extra"].items():

@@ -1,0 +1,176 @@
+"""
+Money making - every way to make GP, ranked at YOUR rates.
+
+  1. Best active money:  skill actions, enemies, dungeons and crafting
+                         chains (gather everything, sell the end item)
+  2. Limited stock:      actions that use up an item you can't buy
+                         (Sightings Logs, Lockpicks): great while it lasts
+  3. Passive income:     farming plots, the grain mill, your ranch
+  4. Best combo:         top active method + all passive income
+
+The maths is in planner/money.py. Prices are the game's sell prices.
+"""
+import re
+
+import pandas as pd
+import streamlit as st
+
+from common import (setup_page, sidebar_status, game_data, rates, profile, gp, need_save_note,
+                    item_sources, farm_setup_box, rank_overrides)
+# planner/ is importable once common.py has run (it adds the project folder to the path)
+from planner import money as mo
+from planner.bonus_engine import my_ranch
+
+setup_page("Money making", "💰")
+gd, _ = game_data()
+st.title("Money making")
+need_save_note()
+prof = profile()
+
+
+def plot_name(cat):
+    """'MillFarm' -> 'Mill Farm' when the game's name isn't loaded."""
+    return gd.category_names.get(cat) or re.sub(r"(?<=[a-z])(?=[A-Z])", " ", cat)
+
+# ---------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------
+c1, c2, c3 = st.columns(3)
+can_do_only = c1.toggle("Only what I can do now", value=True)
+use_bank = c2.toggle("Count my bank", value=False,
+                     help="Off: only income you can keep up forever (you gather everything yourself). "
+                          "On: also crafting from ingredients you already have (one-off money).")
+risk_pick = c3.selectbox("Combat risk", ["Safe only", "Safe + Needs food"], index=0)
+risk = ("Safe",) if risk_pick == "Safe only" else ("Safe", "Needs food")
+types = st.multiselect("Show", ["Skill", "Combat", "Dungeon", "Chain"],
+                       default=["Skill", "Combat", "Dungeon", "Chain"])
+
+with st.spinner("Working out every money method..."):
+    sources, combat_note, enemies, dungeons = item_sources()
+    all_rates = rates()
+    skill = mo.skill_rows(gd, all_rates, sources, prof, can_do_only, use_bank)
+    active = [r for r in skill if not r["limited"]]
+    limited = [r for r in skill if r["limited"]]
+    active += mo.combat_rows(enemies, dungeons, can_do_only, risk)
+    active += mo.chain_rows(gd, sources, can_do_only)
+active = sorted((r for r in active if r["type"] in types), key=lambda r: -r["gp_hr"])
+
+# ---------------------------------------------------------------------
+# 1. Best active money
+# ---------------------------------------------------------------------
+st.header("1. Best active money")
+st.caption("GP per hour of you actually doing it. Chains count the time to gather every "
+           "ingredient yourself, then sell the finished item. Click a row to open it.")
+if combat_note:
+    st.caption(combat_note)
+TYPE_ICON = {"Skill": "🛠️ Skill", "Combat": "⚔️ Combat", "Dungeon": "🏰 Dungeon", "Chain": "🔗 Chain"}
+table = pd.DataFrame([{
+    "Method": r["method"], "Type": TYPE_ICON[r["type"]], "Where / how": r["detail"],
+    "GP/hr": round(r["gp_hr"]), "XP/hr": round(r["xp_hr"] or 0), "XP in": r["xp_skill"],
+    "Needs": r["needs"] or "-", "Notes": r["note"] or "",
+} for r in active[:300]])
+if table.empty:
+    st.info("Nothing matches these settings.")
+    event = None
+else:
+    event = st.dataframe(table, hide_index=True, width="stretch", on_select="rerun",
+                         selection_mode="single-row",
+                         column_config={"GP/hr": st.column_config.NumberColumn(format="%d"),
+                                        "XP/hr": st.column_config.NumberColumn(format="%d")})
+    if len(active) > 300:
+        st.caption(f"Showing the top 300 of {len(active):,}.")
+
+# Clicking a row opens it on the right page
+picked = event.selection.rows if event and event.selection else []
+if picked:
+    kind, target = active[picked[0]]["link"]
+    if kind == "action":
+        st.session_state["detail_action"] = target
+        st.switch_page("pages/2_Action_detail.py")
+    elif kind == "item":
+        st.session_state["source_item"] = target
+        st.switch_page("pages/3_Item_finder.py")
+    else:
+        st.switch_page("pages/7_Combat.py")
+
+# ---------------------------------------------------------------------
+# 2. Limited stock
+# ---------------------------------------------------------------------
+if limited:
+    st.header("2. Limited by an item you use up")
+    st.caption("These use up a toolbelt item the shop doesn't sell, like Sightings Logs (random "
+               "Astrology and Firemaking events) or Lockpicks (pickpocketing). Big GP/hr, "
+               "but only until your stock runs out.")
+    st.dataframe(pd.DataFrame([{
+        "Method": r["method"], "Skill": r["detail"], "GP/hr": round(r["gp_hr"]),
+        "Your stock lasts": f"{r['lasts_hrs']:.1f} hrs" if r["lasts_hrs"] is not None else "-",
+        "GP from your stock": round(r["gp_hr"] * (r["lasts_hrs"] or 0)),
+        "Notes": r["note"],
+    } for r in sorted(limited, key=lambda r: -r["gp_hr"] * (r["lasts_hrs"] or 0))]),
+        hide_index=True, width="stretch",
+        column_config={"GP/hr": st.column_config.NumberColumn(format="%d"),
+                       "GP from your stock": st.column_config.NumberColumn(format="%d")})
+
+# ---------------------------------------------------------------------
+# 3. Passive income
+# ---------------------------------------------------------------------
+st.header("3. Passive income")
+st.caption("Runs on its own while you do something else, so it stacks on top of active money. "
+           "Rates are per hour of real time.")
+farm_setup_box()
+ranch = my_ranch(gd, prof, rank_overrides()) if prof else None
+passive = mo.passive_rows(rates(), ranch)
+
+total_plots, _ = mo.plot_counts(gd)
+st.subheader("Farming")
+st.caption("The save doesn't tell the planner how many plots you've bought yet, so set them here.")
+if "money_plots" not in st.session_state:
+    st.session_state["money_plots"] = {cat: 1 for cat in total_plots if cat not in ("CompostBins", "Flowers")}
+plots = st.session_state["money_plots"]
+best_farm = {c: f for c, f in passive["best_farm"].items() if f["gp_hr"] > 0}
+cols = st.columns(max(1, len(best_farm)))
+for col, (cat, f) in zip(cols, sorted(best_farm.items(), key=lambda kv: -kv[1]["gp_hr"])):
+    name = plot_name(cat)
+    plots[cat] = col.number_input(f"{name} plots", 0, total_plots.get(cat, 10), plots.get(cat, 1), key=f"plots_{cat}")
+    col.caption(f"Best: **{f['method']}**, {gp(f['gp_hr'])}/hr per plot ({f['grow_hrs']:.1f} hr grow)")
+if not best_farm:
+    st.info("No crop makes money for you yet.")
+with st.expander("Every crop, GP per plot per hour"):
+    st.dataframe(pd.DataFrame([{"Crop": f["method"], "Plot type": plot_name(f["category"]),
+                                "GP/hr per plot": round(f["gp_hr"]), "XP/hr per plot": round(f["xp_hr"]),
+                                "Grow time (hrs)": round(f["grow_hrs"], 1)} for f in passive["farm"]]),
+                 hide_index=True, width="stretch")
+
+c1, c2 = st.columns(2)
+with c1:
+    st.subheader("Grain mill")
+    m = passive["best_mill"]
+    if m and m["gp_hr"] > 0:
+        st.metric(f"Best: {m['method']}", f"{gp(m['gp_hr'])}/hr")
+        st.caption("After taking off what the crops it uses would sell for.")
+    else:
+        st.info("The mill doesn't make you money yet.")
+with c2:
+    st.subheader("Ranch")
+    if passive["ranch_gp_hr"] is not None:
+        st.metric("Your animals right now", f"{gp(passive['ranch_gp_hr'])}/hr")
+        st.caption("From the Ranch planner's maths, using the animals in your save.")
+    else:
+        st.info("Load a save with ranch animals to see this.")
+
+# ---------------------------------------------------------------------
+# 4. Best combo
+# ---------------------------------------------------------------------
+st.header("4. Your best combo")
+best = active[0] if active else None
+c = mo.combo(best, passive, plots)
+cols = st.columns(5)
+cols[0].metric("Total", f"{gp(c['total'])}/hr")
+cols[1].metric(f"Active: {best['method'] if best else '-'}", f"{gp(c['active'])}/hr")
+cols[2].metric("Farming", f"{gp(c['farm'])}/hr")
+cols[3].metric("Grain mill", f"{gp(c['mill'])}/hr")
+cols[4].metric("Ranch", f"{gp(c['ranch'])}/hr")
+st.caption("Sell prices only (there's no player market). Items that are worth more stockpiled, "
+           "like quest hand-ins, still count at their sell price.")
+
+sidebar_status()

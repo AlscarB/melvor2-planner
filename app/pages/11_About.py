@@ -32,12 +32,16 @@ it's great.
 - **Hunting**: one "action" is one catch (survey, track, trap). Your journal level for each
   animal, your best trap in the bank and your bait are all counted.
 - GP values use the bank's sell prices: items made minus items used, plus any coins.
+- **Money making**: GP per hour you're actively playing. Crafting chains include the time to
+  gather every ingredient yourself. Farming, the grain mill and the ranch are passive (per hour
+  of real time) and stack on top.
 - Your save is read in memory for your session only. It's never stored or shared.
 
 ### Not covered yet
-- Combat extras: enemies' special attacks and effects, Slayer tasks, dungeons, food and death risk
-- Bonuses that only apply in certain situations (listed on each action, not added in)
-- Random Astrology events
+- Some enemies' special attacks and effects (marked † on the Combat page)
+- The cost of food eaten in combat (Money making shows damage taken per hour instead)
+- How many farming plots you've bought (set them on the Money making page)
+- Random Astrology and Firemaking events
 
 ### Icons
 The icons here are placeholders. Real game art will only be used with permission

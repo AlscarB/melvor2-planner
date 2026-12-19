@@ -358,6 +358,17 @@ def main(extract_path: str):
         combat.append(("Quest", q["Id"], q.get("DisplayName"), json.dumps(lean)))
     # Watering, compost and flower bonuses for the Farming setup box
     combat.append(("FarmingSetup", "all", "Farming setup", json.dumps(synthetic.farming_setup(objects))))
+    # Farming plots (how many of each type, and what they cost) for the Money page
+    for o in objects.get("FarmingPlot", []):
+        combat.append(("FarmingPlot", o["Id"], item_name(o.get("DisplayName")) if o.get("DisplayName") else o["Id"],
+                       json.dumps({k: o.get(k) for k in ("Category", "Costs", "Requirements")})))
+    # Toolbelt items that get used up (Sightings Logs per Mining hit, Lockpicks
+    # per chest...) so the Money page knows when an action eats a limited item
+    for it in objects.get("Item", []):
+        tb = (it.get("Capabilities") or {}).get("MelvorBase:Toolbelt") or {}
+        if tb.get("ConsumesOn"):
+            combat.append(("ToolbeltUse", it["Id"], item_name(it.get("DisplayName")) if it.get("DisplayName") else it["Id"],
+                           json.dumps({"Slot": tb.get("FitsInSlot"), "ConsumesOn": tb["ConsumesOn"]})))
     for c in objects.get("QuestCategory", []):
         combat.append(("QuestCategory", c["Id"], item_name(c.get("DisplayName")) if c.get("DisplayName") else c["Id"],
                        json.dumps(c)))

@@ -32,7 +32,7 @@ if skill == "Farming":
 if skill == "Ranching":
     st.info("Ranching is passive (it runs while you train other skills), so these rates are per animal. "
             "The **Ranch planner** page compares full enclosures and checks your ranch's food and upkeep.")
-    st.page_link("pages/5_Ranch_planner.py", label="Open the Ranch planner", icon="🐄")
+    st.page_link("pages/6_Ranch_planner.py", label="Open the Ranch planner", icon="🐄")
 
 rank_options = ["Fastest XP", "Most GP", "Cheapest XP (XP per GP spent)"]
 if skill == "Agility":

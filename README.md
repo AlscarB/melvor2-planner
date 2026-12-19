@@ -56,6 +56,7 @@ extract your own copy (steps below).
 | Quests page: status, step/task progress from the save, how-to and time left per task, rewards and unlocks; quest-complete requirements now checked | Done (batch 10) |
 | Missing bonuses: Woodcutting instant cut / weak spot / double damage, Farming pests and disease, Thieving stun avoidance / stage skip / same-area steals, Mining stone and essence, situational combat bonuses (Slayer task, area, style, stance, prayer, spell) | Done (batch 11a) |
 | Patch notes page: snapshot of the game data per version, field-by-field changes (lists matched by content, visual-only fields ignored), Affects me filter; Farming setup box (watering, compost, flowers) | Done (batch 11b) |
+| Money making page: skill actions, enemies, dungeons and full crafting chains ranked by GP per active hour; actions that use up a limited toolbelt item (Sightings Logs, Lockpicks) split out with how long your stock lasts; passive income (farming per plot, grain mill, ranch); best combo total | Done (batch 12) |
 | Website (Streamlit): rates, action detail, item sources, Astrology advisor | Done (batch 3) |
 
 ## Setup (Windows, PowerShell)

@@ -208,6 +208,7 @@ def mining(r, m=NO_MODS, level=None):
         for e in MINING_ESSENCES:
             outputs.append((e, "random", ess, ess * hits * dbl))
     return blank(cycle_ms=tick * hits, xp=xp(r["BaseExperience"], m), outputs=outputs,
+                 extra={"hits_per_ore": round(hits, 2)},          # money.py: tools used up per hit
                  note=f"~{hits:.1f} hits/ore, {p:.0%} break")
 
 
