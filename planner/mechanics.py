@@ -395,7 +395,10 @@ def farming(r, m=NO_MODS, level=None):
     outputs = [(strip(r["Product"]["Item"]), "primary", 1.0, qty)]
     note = f"per plot, {loss:.0%} lost to pests/disease" if loss > 0 else "per plot, all grow at once"
     return blank(cycle_ms=interval_style_a(r["BaseInterval"], m), xp=xp(r["BaseExperience"], m), gp=-gold,
-                 inputs=inputs, outputs=outputs, note=note)
+                 inputs=inputs, outputs=outputs, note=note,
+                 extra={"harvest": base, "loss": loss,
+                        "pest": f"{m['FlatPestProtection']:g} / {pest:g}",
+                        "disease": f"{m['FlatDiseaseProtection']:g} / {disease:g}"})
 
 
 GRAIN_MILL_MS = 300_000   # Entities/Farming/FarmingGrainMillComponent.cs: _baseGrainMillInterval

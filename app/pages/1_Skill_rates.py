@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 
-from common import setup_page, sidebar_status, game_data, rates, profile, icon, need_save_note
+from common import setup_page, sidebar_status, game_data, rates, profile, icon, need_save_note, farm_setup_box
 # planner/ is importable once common.py has run (it adds the project folder to the path)
 from planner.bonus_engine import technique_targets
 
@@ -25,6 +25,9 @@ c1, c2 = st.columns([1, 2])
 default = st.session_state.get("rates_skill", "Woodcutting")
 skill = c1.selectbox("Skill", skills, index=skills.index(default) if default in skills else 0)
 st.session_state["rates_skill"] = skill
+
+if skill == "Farming":
+    farm_setup_box()
 
 if skill == "Ranching":
     st.info("Ranching is passive (it runs while you train other skills), so these rates are per animal. "
@@ -111,6 +114,14 @@ if skill == "Agility":
     table.insert(5, "Technique", [r["extra"].get("main_technique") or "-" for r in rows])
     table.insert(6, "Technique XP/hr", [tech_xp(r) for r in rows])
 
+# Farming: harvest per plot after pests/disease, and protection vs value
+# (the game shows these as e.g. "4 / 19" on each plot)
+if skill == "Farming":
+    table.insert(3, "Harvest", [r["extra"].get("harvest") for r in rows])
+    table.insert(4, "Lost", [round(r["extra"].get("loss", 0) * 100) for r in rows])
+    table.insert(5, "Pests", [r["extra"].get("pest", "") for r in rows])
+    table.insert(6, "Disease", [r["extra"].get("disease", "") for r in rows])
+
 # XP per GP only means something for actions that cost money, so only show it
 # when ranking by it (otherwise the column would be mostly empty)
 if sort_by.startswith("Cheapest"):
@@ -131,6 +142,11 @@ event = st.dataframe(
             format="localized", help="XP for the course's main technique. Other techniques in the "
                                      "course get a quarter of this (see Action detail)."),
         "XP per GP": st.column_config.NumberColumn(format="%.3f"),
+        "Harvest": st.column_config.NumberColumn(help="Per plot, after compost and other bonuses and "
+                                                 "after pests/disease (before the doubling chance)."),
+        "Lost": st.column_config.NumberColumn(format="%d%%", help="Harvest lost to pests and disease."),
+        "Pests": st.column_config.TextColumn(help="Your protection / the crop's pest value, like the game shows."),
+        "Disease": st.column_config.TextColumn(help="Your protection / the crop's disease value."),
         "Success": st.column_config.ProgressColumn(format="%d%%", min_value=0, max_value=100,
                                                   help="Cooking/Thieving: success at your level. Agility: laps "
                                                        "with no restart. Hunting: chance to trap on the first try."),

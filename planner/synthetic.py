@@ -160,5 +160,32 @@ def farming_recipes(objects):
             if c.get("AttractsPests") else 0
         r["_Disease"] = (r.get("DiseaseValueAdjuster") or 0) + (c.get("DiseaseValueAdjuster") or 0) \
             if c.get("AttractsDisease") else 0
+        # Per-plot extras (FarmingCategory): watering gives these bonuses, compost allowed or not
+        r["_CanWater"] = bool(c.get("CanWater"))
+        r["_Watering"] = [(b["Stat"]["Name"], b["Value"]) for b in c.get("WateringModifierTemplate") or []]
+        r["_CanCompost"] = bool(c.get("CanCompost"))
         out.append(r)
     return out
+
+
+def farming_setup(objects):
+    """The plot-level things the Farming setup box lets you pick:
+      Compost  items with a Compost capability (bonus while it's in the plot)
+      Flowers  recipes with BonusesWhenGrown (bonus to all plots once grown)
+    {"Compost": {item: {"name", "bonuses": [(stat, value)]}}, "Flowers": {...}}"""
+    def name(o):
+        d = o.get("DisplayName")
+        return d if isinstance(d, str) else (d or {}).get("Text") or o["Id"]
+    compost, flowers = {}, {}
+    for it in objects.get("Item", []):
+        cap = (it.get("Capabilities") or {}).get("MelvorBase:Compost")
+        if cap:
+            compost[it["Id"]] = {"name": name(it), "bonuses": [(b["Stat"]["Name"], b["Value"])
+                                                               for b in cap.get("CompostModifierTemplate") or []]}
+    for r in objects.get("FarmingRecipe", []):
+        bw = r.get("BonusesWhenGrown") or {}
+        bon = [(b["Stat"]["Name"], b["Value"]) for b in (bw.get("Component") or []) + (bw.get("Global") or [])
+               if "Stat" in b]
+        if bon:
+            flowers[r["Id"]] = {"name": name(r), "bonuses": bon}
+    return {"Id": "all", "Compost": compost, "Flowers": flowers}

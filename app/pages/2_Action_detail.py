@@ -5,7 +5,7 @@ comes out per hour, and every bonus that changed it (or didn't).
 import pandas as pd
 import streamlit as st
 
-from common import setup_page, sidebar_status, pretty_stat, rates, icon, item_name, gp, need_save_note
+from common import setup_page, sidebar_status, pretty_stat, rates, icon, item_name, gp, need_save_note, farm_setup_box
 
 setup_page("Action detail", "🔎")
 st.title("Action detail")
@@ -52,6 +52,12 @@ if r["success_chance"] < 1:
     st.info(f"{what}: **{r['success_chance']:.0%}** (already included above).")
 if r["note"]:
     st.caption(r["note"])
+if skill == "Farming":
+    farm_setup_box()
+    if r["extra"].get("harvest") is not None:
+        st.markdown(f"**Harvest per plot:** {r['extra']['harvest']:,} · pests {r['extra']['pest']} · "
+                    f"disease {r['extra']['disease']} · **{1 - r['extra']['loss']:.0%}** kept "
+                    "(the game's Product Quantity Adjustment)")
 
 # Extra numbers some skills give, with friendly labels
 EXTRA_LABELS = {

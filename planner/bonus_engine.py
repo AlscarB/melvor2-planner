@@ -651,9 +651,34 @@ def course_laps(gd, profile, rank_overrides=None):
     return {c: best.get(c) or blocked.get(c, []) for c in set(best) | set(blocked)}
 
 
-def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limited=None, _laps=None):
+def farm_extras(gd, raw, setup):
+    """Bonuses from your Farming setup (plot things the save can't tell us
+    reliably, because they change with what you plant):
+      watered  the category's watering bonus (+15 disease protection)
+      compost  the compost's bonus while it's in the plot (Fertiliser +30% harvest)
+      flowers  each fully grown flower's bonus to every plot (Sunflower +20 disease...)
+    Returns [(stat, value, label)]."""
+    if not setup:
+        return []
+    data = (gd.combat.get("FarmingSetup") or {}).get("all") or {}
+    out = []
+    if setup.get("watered") and raw.get("_CanWater"):
+        out += [(st, v, "Watered plot") for st, v in raw.get("_Watering") or []]
+    comp = (data.get("Compost") or {}).get(setup.get("compost") or "")
+    if comp and raw.get("_CanCompost"):
+        out += [(st, v, f"Compost: {comp['name']}") for st, v in comp["bonuses"]]
+    for fid in setup.get("flowers") or []:
+        f = (data.get("Flowers") or {}).get(fid)
+        if f:
+            out += [(st, v, f"Flower grown: {f['name']}") for st, v in f["bonuses"]]
+    return out
+
+
+def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limited=None, _laps=None,
+                   farm_setup=None):
     """One row per action: base and YOUR rates, plus what changed them.
-    profile=None gives plain base rates (for visitors without a save)."""
+    profile=None gives plain base rates (for visitors without a save).
+    farm_setup: {"watered", "compost", "flowers"} from the Farming setup box."""
     active = active_bonuses(gd, profile, rank_overrides) if profile else []
     limited = limited if limited is not None else set()
     # Lap rates are only worked out if something on this list needs them
@@ -691,6 +716,10 @@ def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limit
             unlock, missing, missing_short = "ok", [], []
         base = handler(a["raw"])
         mods, used, skipped = mods_for_action(a, active)
+        if a["source_type"] == "FarmingRecipe":
+            for stat, v, label in farm_extras(gd, a["raw"], farm_setup):
+                mods[stat] += v
+                used.append((stat, v, label))
         mine = handler(a["raw"], mods, level)
         if not mine["cycle_ms"]:
             continue

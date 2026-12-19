@@ -356,6 +356,8 @@ def main(extract_path: str):
         lean = {k: v for k, v in q.items() if k not in ("CompletionDialogue",)}
         lean["Steps"] = [{k: v for k, v in st.items() if k != "Dialogue"} for st in q.get("Steps", [])]
         combat.append(("Quest", q["Id"], q.get("DisplayName"), json.dumps(lean)))
+    # Watering, compost and flower bonuses for the Farming setup box
+    combat.append(("FarmingSetup", "all", "Farming setup", json.dumps(synthetic.farming_setup(objects))))
     for c in objects.get("QuestCategory", []):
         combat.append(("QuestCategory", c["Id"], item_name(c.get("DisplayName")) if c.get("DisplayName") else c["Id"],
                        json.dumps(c)))

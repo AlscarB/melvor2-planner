@@ -138,11 +138,76 @@ def rates():
     """Every action's rates for this visitor (base rates if no save).
     Recomputed only when the save or rank overrides change."""
     gd, limited = game_data()
-    key = (id(profile()), tuple(sorted(rank_overrides().items())), _STAMP["version"])
+    setup = farm_setup()
+    key = (id(profile()), tuple(sorted(rank_overrides().items())), _STAMP["version"],
+           setup["watered"], setup["compost"], tuple(setup["flowers"]))
     if st.session_state.get("_rates_key") != key:
-        st.session_state["_rates"] = be.personal_rates(gd, profile(), rank_overrides(), limited=limited)
+        st.session_state["_rates"] = be.personal_rates(gd, profile(), rank_overrides(), limited=limited,
+                                                       farm_setup=setup)
         st.session_state["_rates_key"] = key
     return st.session_state["_rates"]
+
+
+# ---------------------------------------------------------------------
+# Farming setup: plot things the rates need but the save can't pin down
+# (they change every time you plant)
+# ---------------------------------------------------------------------
+
+def farm_setup():
+    """{"watered": bool, "compost": item id or None, "flowers": [recipe ids]}.
+    Defaults: plots watered, the best compost you have in your bank, no flowers."""
+    if "farm_setup" not in st.session_state:
+        st.session_state["farm_setup"] = {"watered": True, "compost": _best_compost(), "flowers": []}
+    return st.session_state["farm_setup"]
+
+
+def _farm_data():
+    return (game_data()[0].combat.get("FarmingSetup") or {}).get("all") or {"Compost": {}, "Flowers": {}}
+
+
+def _best_compost():
+    """The compost in your bank with the biggest harvest bonus."""
+    bank = (profile() or {}).get("bank", {})
+    owned = [(sum(v for s, v in c["bonuses"] if s == "PercentProductQuantity"), cid)
+             for cid, c in _farm_data()["Compost"].items() if bank.get(cid, 0) > 0]
+    return max(owned)[1] if owned else None
+
+
+def farm_setup_box():
+    """The 'Farming setup' controls. Changing them reruns every rate."""
+    data = _farm_data()
+    cur = farm_setup()
+    with st.expander("🌱 Farming setup (watering, compost, flowers)", expanded=True):
+        st.caption("These change per plot in game, so set them to match what you do. Pests and disease "
+                   "take their cut after every other bonus, like the game's Product Quantity Adjustment.")
+        c1, c2, c3 = st.columns([1, 2, 3])
+        watered = c1.checkbox("Plots watered", value=cur["watered"], help="+15 disease protection on "
+                              "Allotments, Herbs, Trees, Orchard and Mill crops.")
+        compost_ids = [None] + sorted(data["Compost"], key=lambda c: data["Compost"][c]["name"])
+
+        def compost_label(c):
+            if c is None:
+                return "No compost"
+            b = ", ".join(f"+{v:.0%} harvest" if s == "PercentProductQuantity" else f"{s} {v:+g}"
+                          for s, v in data["Compost"][c]["bonuses"])
+            return f"{data['Compost'][c]['name']} ({b})"
+        compost = c2.selectbox("Compost", compost_ids, index=compost_ids.index(cur["compost"])
+                               if cur["compost"] in compost_ids else 0, format_func=compost_label)
+        flower_ids = sorted(data["Flowers"], key=lambda f: data["Flowers"][f]["name"])
+
+        def flower_label(f):
+            b = ", ".join(f"+{v:g} {'disease' if 'Disease' in s else 'pest'} protection" if "Protection" in s
+                          else f"{v:+.0%} {re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', s).replace('Percent ', '').lower()}"
+                          for s, v in data["Flowers"][f]["bonuses"])
+            return f"{data['Flowers'][f]['name']} ({b})"
+        flowers = c3.multiselect("Flowers fully grown", flower_ids, default=[f for f in cur["flowers"]
+                                                                            if f in flower_ids],
+                                 format_func=flower_label,
+                                 help="A grown flower boosts every plot (e.g. Sunflower +20 disease protection).")
+    new = {"watered": watered, "compost": compost, "flowers": flowers}
+    if new != cur:
+        st.session_state["farm_setup"] = new
+        st.rerun()
 
 
 # ---------------------------------------------------------------------
