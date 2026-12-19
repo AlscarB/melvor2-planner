@@ -86,8 +86,9 @@ def _stats_block(block):
 
 def _modifiers(bonus_block, source):
     """Game modifier templates -> simple dicts we can match by context.
-    Keeps 'Component' bonuses (the ones that change your stats); skips
-    conditional ones and combat effects."""
+    Keeps 'Component' bonuses (the ones that change your stats). Bonuses
+    with a Condition ("while on a Slayer task", "in a Slayer area"...) are
+    kept with the condition attached; build_player decides if they count."""
     out = []
     if isinstance(bonus_block, dict):
         templates = bonus_block.get("Component") or []
@@ -95,13 +96,44 @@ def _modifiers(bonus_block, source):
     else:
         templates = bonus_block or []
     for b in templates:
-        if "Stat" not in b or b.get("Condition"):
+        if "Stat" not in b:
             continue
         ctx = {k: strip(v) for k, v in (b.get("LocalContext") or {}).items()
                if k != "Component" and isinstance(v, str)}
         out.append({"stat": b["Stat"]["Name"], "type": strip(b["Stat"].get("StatsType")),
-                    "value": b["Value"], "ctx": ctx, "source": source})
+                    "value": b["Value"], "ctx": ctx, "source": source, "cond": b.get("Condition")})
     return out
+
+
+# The situational conditions combat bonuses can have (Conditions/*.cs in the
+# game code). Anything else is treated as "not met", so it never inflates rates.
+COND_TYPES = {"FightingSlayerTask", "CombatInArea", "PrayerActive", "CharacterUsingCombatStyle",
+              "CharacterUsingStance", "EquipmentSlotEquipped", "UsingSpell"}
+
+
+def cond_met(cond, here):
+    """Does a bonus's condition hold in this fight?
+    here = {"style", "stance", "spell", "prayers", "slots", "on_task", "area", "area_category"}"""
+    if not cond:
+        return True
+    t, d = strip(cond.get("Type") or ""), cond.get("Data") or {}
+    if t == "FightingSlayerTask":
+        return bool(here.get("on_task"))
+    if t == "CombatInArea":
+        if d.get("Area"):
+            return strip(d["Area"]) == here.get("area")
+        return strip(d.get("Category") or "") == here.get("area_category")
+    if t == "PrayerActive":                 # no Prayer named = any prayer active
+        return bool(here.get("prayers")) if not d.get("Prayer") else strip(d["Prayer"]) in here.get("prayers", ())
+    if t == "CharacterUsingCombatStyle":
+        return strip(d.get("Style") or "") == here.get("style")
+    if t == "CharacterUsingStance":
+        return strip(d.get("Stance") or "") == here.get("stance")
+    if t == "EquipmentSlotEquipped":
+        return strip(d.get("Slot") or "") in here.get("slots", ())
+    if t == "UsingSpell":
+        return strip(d.get("Spell") or "") == here.get("spell")
+    return False
 
 
 @dataclass
@@ -217,12 +249,14 @@ class Fighter:
     crit_mult: float = 1.5
 
 
-def build_player(cd, levels, loadout, stance, spell=None, prayers=(), extra_mods=(), darkness=0):
+def build_player(cd, levels, loadout, stance, spell=None, prayers=(), extra_mods=(), darkness=0, where=None):
     """Your numbers for one loadout.
     levels   {skill: level}       loadout {slot: item id}
     stance   attack stance id     spell   spell id (magic) or None
     prayers  prayer ids           extra_mods  bonuses from Astrology, pets... (already in our format)
-    darkness the area's darkness (your light from gear is taken off here)"""
+    darkness the area's darkness (your light from gear is taken off here)
+    where    {"on_task": bool, "area": id, "area_category": id} for the
+             situational bonuses (Slayer gear only counts on task, etc.)"""
     st = cd.stances[stance]
     style = strip(st["CombatStyle"])
     weapon = cd.items.get(loadout.get("Weapon"))
@@ -265,6 +299,10 @@ def build_player(cd, levels, loadout, stance, spell=None, prayers=(), extra_mods
     for pid in prayers:
         mods += _modifiers(cd.prayers[pid]["Bonuses"], pid)
     mods += _modifiers(st.get("Bonuses"), stance)
+    # Situational bonuses: keep only the ones whose condition holds here
+    here = {"style": style, "stance": stance, "spell": spell, "prayers": tuple(prayers),
+            "slots": tuple(k for k, v in loadout.items() if v in cd.items), **(where or {})}
+    mods = [m for m in mods if cond_met(m.get("cond"), here)]
 
     # Levels (stance bonuses like Block +3 Defence count here)
     lv = {k: levels.get(k, 1) + total(mods, "FlatCombatLevel", sit, CombatLevel=k) for k in COMBAT_SKILLS}
@@ -614,12 +652,14 @@ def profile_mods(gd, profile, rank_overrides=None):
         return [], {}
     mods, xp = [], {}
     for b, mult, label in be.active_bonuses(gd, profile, rank_overrides):
-        if b["source_type"] == "equipment" or b["condition_json"]:
+        if b["source_type"] == "equipment":
             continue                                   # gear is handled by the loadout itself
+        if b["condition_json"] and strip(b["condition_json"].get("Type") or "") not in COND_TYPES:
+            continue                                   # a condition we can't check: leave it out
         if b["stats_type"] in ("Character", "Target"):
             ctx = {k: v for k, v in (b["ctx_json"] or {}).items() if isinstance(v, str)}
             mods.append({"stat": b["stat_name"], "type": b["stats_type"], "value": b["value"] * mult,
-                         "ctx": ctx, "source": label})
+                         "ctx": ctx, "source": label, "cond": b["condition_json"]})
     for skill in COMBAT_SKILLS + ("Slayer",):
         fake = {"skill_id": skill, "raw": {}, "game_id": "", "action_id": ""}
         m, _, _ = be.mods_for_action(fake, be.active_bonuses(gd, profile, rank_overrides))
@@ -720,7 +760,8 @@ def prayer_options(cd, profile):
 # Ranking enemies, gear and prayers
 # =====================================================================
 
-def evaluate(cd, levels, loadout, stance, spell, prayers, extra_mods, xp_mods, enemy_ids, gd=None, train=None):
+def evaluate(cd, levels, loadout, stance, spell, prayers, extra_mods, xp_mods, enemy_ids, gd=None, train=None,
+             tasks=frozenset()):
     """Average XP/hr over these enemies (and the per-enemy results).
     train = one skill (e.g. 'Defence') to count only its XP; None = all
     combat skills (Hitpoints XP isn't counted either way)."""
@@ -728,7 +769,9 @@ def evaluate(cd, levels, loadout, stance, spell, prayers, extra_mods, xp_mods, e
     for eid in enemy_ids:
         dark = max((cd.areas[a].get("Darkness") or 0) for a in cd.enemy_areas.get(eid, [])) \
             if cd.enemy_areas.get(eid) else 0
-        pl, _ = build_player(cd, levels, loadout, stance, spell, prayers, extra_mods, dark)
+        area = (cd.enemy_areas.get(eid) or [""])[0]
+        pl, _ = build_player(cd, levels, loadout, stance, spell, prayers, extra_mods, dark,
+                             where_for(cd, area, eid in tasks))
         en, est = build_enemy(cd, eid)
         out.append(fight(cd, pl, en, est, xp_mods=xp_mods))
     key = (lambda r: r["xp_hr"].get(train, 0)) if train else (lambda r: r["combat_xp_hr"])
@@ -762,7 +805,8 @@ def optimise(cd, profile, style, enemy_ids, goal="xp", prayers=(), extra_mods=()
     usable_slots = open_slots(cd, profile)
 
     def score(lo, stance, spell):
-        s, taken, _ = evaluate(cd, levels, lo, stance, spell, prayers, extra_mods, xp_mods, enemy_ids, train=train)
+        s, taken, _ = evaluate(cd, levels, lo, stance, spell, prayers, extra_mods, xp_mods, enemy_ids, train=train,
+                               tasks=task_enemies(profile))
         return (s, -taken) if goal == "xp" else (-taken, s)
 
     best = None
@@ -834,11 +878,13 @@ def rank_prayers(cd, profile, loadout, stance, spell, enemy_ids, extra_mods=(), 
     that fits your slots."""
     levels = player_levels(profile)
     ok, slots = prayer_options(cd, profile)
-    base_s, base_t, base = evaluate(cd, levels, loadout, stance, spell, (), extra_mods, xp_mods, enemy_ids)
+    tasks = task_enemies(profile)
+    base_s, base_t, base = evaluate(cd, levels, loadout, stance, spell, (), extra_mods, xp_mods, enemy_ids,
+                                    tasks=tasks)
     attacks_hr = sum(r["attacks_hr"] for r in base) / len(base) if base else 0
     rows = []
     for pid in ok:
-        s, t, _ = evaluate(cd, levels, loadout, stance, spell, (pid,), extra_mods, xp_mods, enemy_ids)
+        s, t, _ = evaluate(cd, levels, loadout, stance, spell, (pid,), extra_mods, xp_mods, enemy_ids, tasks=tasks)
         cost = (cd.prayers[pid].get("Cost") or {}).get("Quantity", 0) * attacks_hr
         rows.append({"prayer": pid, "name": display(cd.prayers[pid]),
                      "slot": strip(cd.prayers[pid]["FitsInSlot"]), "xp_gain": s - base_s,
@@ -859,18 +905,36 @@ def rank_prayers(cd, profile, loadout, stance, spell, enemy_ids, extra_mods=(), 
     for c in combos:
         if not c:
             continue
-        s, _, _ = evaluate(cd, levels, loadout, stance, spell, c, extra_mods, xp_mods, enemy_ids)
+        s, _, _ = evaluate(cd, levels, loadout, stance, spell, c, extra_mods, xp_mods, enemy_ids, tasks=tasks)
         if s > best[0]:
             best = (s, c)
     return rows, {"prayers": best[1], "xp_hr": best[0], "base_xp_hr": base_s, "slots": slots}
 
 
+def task_enemies(profile):
+    """Enemies you're on a Slayer task for right now (any master)."""
+    out = set()
+    for t in ((profile or {}).get("slayer") or {}).values():
+        if t.get("task") and t.get("progress", 0) < t.get("length", 0):
+            out.add(t["task"])
+    return out
+
+
+def where_for(cd, area, on_task):
+    """The 'where' build_player needs for situational bonuses."""
+    a = cd.areas.get(area) or {}
+    return {"on_task": on_task, "area": area, "area_category": strip(a.get("Category") or "")}
+
+
 def enemy_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra_mods=(), xp_mods=None,
-                only_open=True):
+                only_open=True, on_task=None):
     """Every enemy in a combat area (dungeons come later), fought with this
-    setup: kill speed, XP/hr, GP/hr from loot, and how dangerous it is."""
+    setup: kill speed, XP/hr, GP/hr from loot, and how dangerous it is.
+    on_task: None = your current Slayer tasks count as on task (from the
+    save); "all" = every enemy counts as on task (the Slayer tab)."""
     from planner.bonus_engine import condition_met
     levels = player_levels(profile)
+    tasks = task_enemies(profile)
     rows = []
     for eid, e in cd.enemies.items():
         areas = cd.enemy_areas.get(eid)
@@ -884,9 +948,11 @@ def enemy_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra_
             continue
         area = (open_areas or areas)[0]
         dark = cd.areas[area].get("Darkness") or 0
-        pl, _ = build_player(cd, levels, loadout, stance, spell, prayers, extra_mods, dark)
+        here = where_for(cd, area, on_task == "all" or eid in tasks)
+        pl, _ = build_player(cd, levels, loadout, stance, spell, prayers, extra_mods, dark, here)
         en, est = build_enemy(cd, eid)
         r = fight(cd, pl, en, est, xp_mods=xp_mods)
+        r["on_task"] = here["on_task"]
         items, coins, value = loot_per_kill(cd, gd, eid)
         specials = [strip(a["Attack"]) for a in e.get("Attacks") or []]
         rows.append({**r, "enemy": eid, "name": display(e), "area": display(cd.areas[area]),
@@ -919,8 +985,9 @@ def slayer_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra
     xp_mods = xp_mods or {}
     slayer_lvl = (profile or {}).get("skills", {}).get("Slayer", {}).get("level", 1)
     saved = (profile or {}).get("slayer", {})
+    # Every enemy here is fought as a task, so Slayer gear counts
     fights = {r["enemy"]: r for r in enemy_table(cd, gd, profile, loadout, stance, spell, prayers,
-                                                extra_mods, xp_mods, only_open=False)}
+                                                extra_mods, xp_mods, only_open=False, on_task="all")}
     masters = []
     for mid, m in cd.gd.combat.get("SlayerMaster", {}).items():
         unlocked = not profile or all(condition_met(strip(q["Type"]), q.get("Data") or {}, profile, gd) is not False
@@ -996,7 +1063,8 @@ def dungeon_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extr
                 if eid not in cd.enemies:
                     continue
                 share = group["Count"] * e["Weight"] / tw
-                pl, _ = build_player(cd, levels, loadout, stance, spell, prayers, extra_mods, dark)
+                here = {"on_task": False, "area": did, "area_category": "Dungeons"}
+                pl, _ = build_player(cd, levels, loadout, stance, spell, prayers, extra_mods, dark, here)
                 en, est = build_enemy(cd, eid)
                 f = fight(cd, pl, en, est, xp_mods=xp_mods)
                 if not f["kills_hr"] or f["kill_s"] > 3600:

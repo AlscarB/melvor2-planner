@@ -131,11 +131,34 @@ def weighted_table(table, rolls=1.0):
 # Gathering skills
 # ---------------------------------------------------------------------
 
+def expected_tree_hits(health, instant, weak, double):
+    """Entities/Woodcutting/WoodcuttingActionComponent.cs OnTick
+    While the tree has more than 1 health, each hit can:
+      InstantCut   (chance `instant`): cut straight through
+      otherwise    WeakSpot (chance `weak`): 3 + floor(10% of max health) damage
+                   instead of 1, then DoubleDamage (chance `double`): x2
+    Expected hits to fell a tree with `health` health, worked out exactly
+    (E[h] = 1 + (1 - instant) x sum over damage outcomes of chance x E[h - damage])."""
+    if health <= 1:
+        return 1.0
+    ws = 3 + int(0.1 * health)
+    outcomes = [(1, (1 - weak) * (1 - double)), (2, (1 - weak) * double),
+                (ws, weak * (1 - double)), (2 * ws, weak * double)]
+    e = [0.0] * (health + 1)                     # e[h] = expected hits left at h health
+    e[1] = 1.0
+    for h in range(2, health + 1):
+        e[h] = 1 + (1 - instant) * sum(p * e[max(0, h - d)] for d, p in outcomes)
+    return e[health]
+
+
 def woodcutting(r, m=NO_MODS, level=None):
     """Entities/Woodcutting/WoodcuttingActionStats.cs + WoodcuttingActionComponent.cs
     Each tick is one hit. The tree has MaxHealth = ceil((base + flat) * (1 + pct)).
+    Instant cuts, weak spots and double damage make it fall in fewer hits.
     When it falls: log x ProductQuantity (+ flat) and XP. Nests etc. roll every hit."""
-    hits = max(1, math.ceil((r["BaseMaxHealth"] + m["FlatMaxHealth"]) * (1 + m["PercentMaxHealth"])))
+    health = max(1, math.ceil((r["BaseMaxHealth"] + m["FlatMaxHealth"]) * (1 + m["PercentMaxHealth"])))
+    hits = expected_tree_hits(health, clamp01(m["InstantCutChance"]), clamp01(m["WeakSpotChance"]),
+                              clamp01(m["DoubleDamageChance"]))
     tick = interval_style_a(r["BaseInterval"], m)
     qty = (r["Product"]["Quantity"] + int(m["FlatProductQuantity"])) * doubling(m)
     outputs = [(strip(r["Product"]["Item"]), "primary", 1.0, qty)]
@@ -147,8 +170,8 @@ def woodcutting(r, m=NO_MODS, level=None):
         i = strip(p["Item"])
         chance = clamp01((p["Chance"] + item_mod(m, "FlatOnCutItemChance", i)) * (1 + item_mod(m, "PercentOnCutItemChance", i)))
         outputs.append((i, "random_cut", chance, chance * (p["Quantity"] + item_mod(m, "FlatOnCutItemQuantity", i))))
-    return blank(cycle_ms=tick * hits, xp=xp(r["BaseExperience"], m), outputs=outputs,
-                 note=f"{hits} hits/tree")
+    note = f"{hits:.1f} hits/tree" if abs(hits - health) > 0.05 else f"{health} hits/tree"
+    return blank(cycle_ms=tick * hits, xp=xp(r["BaseExperience"], m), outputs=outputs, note=note)
 
 
 def expected_mining_hits(p, minimum_progress=0.0):
@@ -174,8 +197,22 @@ def mining(r, m=NO_MODS, level=None):
         i = strip(x["Item"])
         chance = clamp01((x["Chance"] + item_mod(m, "FlatOnHitItemChance", i)) * (1 + item_mod(m, "PercentOnHitItemChance", i)))
         outputs.append((i, "random", chance, chance * x["Quantity"] * hits))
+    # MiningActionComponent.cs: every hit rolls StoneItemChance for Stone and
+    # EssenceItemChance for each essence (Rune and Pure), 1 each (2 on a doubling roll)
+    dbl = doubling(m)
+    stone = clamp01(m["StoneItemChance"])
+    if stone:
+        outputs.append(("Stone", "random", stone, stone * hits * dbl))
+    ess = clamp01(m["EssenceItemChance"])
+    if ess:
+        for e in MINING_ESSENCES:
+            outputs.append((e, "random", ess, ess * hits * dbl))
     return blank(cycle_ms=tick * hits, xp=xp(r["BaseExperience"], m), outputs=outputs,
                  note=f"~{hits:.1f} hits/ore, {p:.0%} break")
+
+
+# EntityConfig Mining.EssenceItems in the game data
+MINING_ESSENCES = ("RuneEssence", "PureEssence")
 
 
 def fishing(r, m=NO_MODS, level=None):
@@ -219,9 +256,14 @@ def thieving(r, m=NO_MODS, level=None):
     Success    = min(1, (100 + stealth) / (100 + perception))
     A fail costs the attempt plus a stun (base 2,000 ms, can be reduced).
     XP after `Stages` successes. Loot rolls on every success."""
-    stages = r["Stages"]
+    # MaxStages = max(1, Stages + FlatStages); a success can skip a stage
+    # (SkipStageChance), so fewer successes are needed per XP
+    max_stages = max(1, r["Stages"] + int(m["FlatStages"]))
+    stages = expected_stage_successes(max_stages, clamp01(m["SkipStageChance"]))
     tick = interval_style_a(r["BaseInterval"], m)
-    stun = math.floor((2000 + m["FlatStunInterval"]) * (1 + m["PercentStunInterval"]))
+    # A fail stuns you unless StunAvoidanceChance rolls
+    stun = math.floor((2000 + m["FlatStunInterval"]) * (1 + m["PercentStunInterval"])) \
+        * (1 - clamp01(m["StunAvoidanceChance"]))
     perception = max(0, math.floor((r["Perception"] + m["FlatPerception"]) * (1 + m["PercentPerception"])))
     if level is None:
         s = 1.0
@@ -250,7 +292,19 @@ def thieving(r, m=NO_MODS, level=None):
     return blank(cycle_ms=time_per_success * stages, xp=xp(r["BaseExperience"], m), gp=gp, outputs=outputs,
                  success_model="thieving", difficulty=perception, successes_per_cycle=stages,
                  success_chance=s,
-                 note=f"{stages} steal(s)/XP, fail = {stun/1000:g}s stun")
+                 note=f"{stages:g} steal(s)/XP, fail = {stun/1000:.1f}s stun")
+
+
+def expected_stage_successes(n, skip):
+    """ThievingActionComponent.cs: the stage starts at 1 and the action is
+    complete once it passes MaxStages. Each success moves 1 stage, or 2 if
+    SkipStageChance rolls. Expected successes to finish n stages."""
+    if skip <= 0:
+        return float(n)
+    e = [0.0, 1.0]                               # e[k] = successes for k stages left
+    for k in range(2, n + 1):
+        e.append(1 + (1 - skip) * e[k - 1] + skip * e[k - 2])
+    return e[n]
 
 
 # ---------------------------------------------------------------------
@@ -325,12 +379,23 @@ def cooking(r, m=NO_MODS, level=None):
 def farming(r, m=NO_MODS, level=None):
     """Entities/Farming/ActiveFarmingPlot.cs
     Plant, wait the grow time, harvest for XP + produce. Rates are PER PLOT
-    (plots grow at the same time). Disease and pests not modelled yet."""
+    (plots grow at the same time).
+    FarmingActionStats.cs: disease and pests take a cut of the harvest:
+      loss% = max(0, pest - pest protection) + max(0, disease - disease protection)
+    where pest/disease = recipe adjuster + its category's (Allotments 3, Herbs 8...),
+    only for categories that attract them. Protection comes from scarecrows,
+    gear, Astrology etc. Harvest = max(1, int((qty + flat) x (1 + %) x (1 - loss%)))."""
     inputs, gold = ingredient_inputs(r, m)
-    qty = (r["Product"]["Quantity"] + m["FlatProductQuantity"]) * (1 + m["PercentProductQuantity"]) * doubling(m)
+    pest = r.get("_Pest", 0)
+    disease = r.get("_Disease", 0)
+    loss = (max(0.0, pest - m["FlatPestProtection"]) + max(0.0, disease - m["FlatDiseaseProtection"])) / 100
+    base = max(1, int((r["Product"]["Quantity"] + m["FlatProductQuantity"]) * (1 + m["PercentProductQuantity"])
+                      * (1 - loss)))
+    qty = base * doubling(m)
     outputs = [(strip(r["Product"]["Item"]), "primary", 1.0, qty)]
+    note = f"per plot, {loss:.0%} lost to pests/disease" if loss > 0 else "per plot, all grow at once"
     return blank(cycle_ms=interval_style_a(r["BaseInterval"], m), xp=xp(r["BaseExperience"], m), gp=-gold,
-                 inputs=inputs, outputs=outputs, note="per plot, all grow at once")
+                 inputs=inputs, outputs=outputs, note=note)
 
 
 GRAIN_MILL_MS = 300_000   # Entities/Farming/FarmingGrainMillComponent.cs: _baseGrainMillInterval
@@ -919,6 +984,10 @@ USED_STATS = {
     "FlatStealth", "PercentStealth", "FlatCurrencyReward", "PercentCurrencyReward",
     "PercentCurrencyLootChance", "PercentCommonLootChance", "PercentRareLootChance",
     "FlatSteps", "SkipStepChance", "FlatDifficulty", "FlatProficiency", "PreservationChanceOnFail",
+    # Batch 11a
+    "InstantCutChance", "WeakSpotChance", "DoubleDamageChance", "StoneItemChance", "EssenceItemChance",
+    "StunAvoidanceChance", "SkipStageChance", "FlatStages", "FlatPestProtection", "FlatDiseaseProtection",
+    "SameAreaPickpocketChance",
     "FlatPreparingInterval", "PercentPreparingInterval", "FlatHeatingInterval", "PercentHeatingInterval",
     "FlatStirringInterval", "PercentStirringInterval", "FlatBottlingInterval", "PercentBottlingInterval",
     # Agility

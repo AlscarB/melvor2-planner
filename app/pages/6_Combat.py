@@ -204,7 +204,8 @@ with tab_enemies:
         else:
             best_food = cb.food_plan(cd, prof, 1.0, mods)          # just to know which food you'd eat
             table = pd.DataFrame([{
-                "Enemy": r["name"] + (" †" if r["unmodelled_effects"] else ""), "Area": r["area"], "HP": r["hp"],
+                "Enemy": r["name"] + (" †" if r["unmodelled_effects"] else "") + (" 🎯" if r.get("on_task") else ""),
+                "Area": r["area"], "HP": r["hp"],
                 "Hit %": round(r["hit_chance"] * 100), "Kills/hr": round(r["kills_hr"]),
                 "Combat XP/hr": round(r["combat_xp_hr"]),
                 "HP XP/hr": round(r["xp_hr"].get("Hitpoints", 0)),
@@ -237,7 +238,8 @@ with tab_enemies:
                                       "Needs food: under 60% and under 30x. Too risky: worse.")})
             split = {k: v for k, v in rows[0]["xp_hr"].items() if k != "Hitpoints"}
             tot = sum(split.values()) or 1
-            st.caption("† = has an effect that isn't counted (e.g. a curse). Combat XP/hr goes "
+            st.caption("† = has an effect that isn't counted (e.g. a curse). 🎯 = your current Slayer task, so "
+                       "'while on task' gear bonuses count against it. Combat XP/hr goes "
                        + ", ".join(f"{v / tot:.0%} to {k}" for k, v in split.items())
                        + " with this stance; Hitpoints XP is shown on its own. Includes the 3 s wait between enemies.")
             # Drops for one enemy

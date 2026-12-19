@@ -186,6 +186,7 @@ def main(extract_path: str):
     objects["AgilityPath"] = synthetic.agility_paths(objects)
     objects["HuntingAnimal"] = synthetic.hunting_animals(objects)
     objects["RanchingAnimal"] = synthetic.ranching_animals(objects)
+    objects["FarmingRecipe"] = synthetic.farming_recipes(objects)    # + pest / disease values
 
     actions, inputs, outputs, reqs = [], [], [], []
     skipped = []

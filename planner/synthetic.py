@@ -143,3 +143,22 @@ def ranching_animals(objects):
                              for e in enclosures if a["Id"] in [strip(x) for x in e.get("Animals", [])]]
         out.append(rec)
     return out
+
+
+def farming_recipes(objects):
+    """Farming recipes with their pest and disease values worked out
+    (FarmingActionStats.cs GetPestValue / GetDiseaseValue):
+      value = recipe adjuster + its category's adjuster, or 0 if the
+              category doesn't attract pests / disease (Flowers, Compost...).
+    Stored as _Pest / _Disease on each recipe for mechanics.farming."""
+    cats = {c["Id"]: c for c in objects.get("FarmingCategory", [])}
+    out = []
+    for r in objects.get("FarmingRecipe", []):
+        c = cats.get(strip(r.get("Category") or ""), {})
+        r = dict(r)
+        r["_Pest"] = (r.get("PestValueAdjuster") or 0) + (c.get("PestValueAdjuster") or 0) \
+            if c.get("AttractsPests") else 0
+        r["_Disease"] = (r.get("DiseaseValueAdjuster") or 0) + (c.get("DiseaseValueAdjuster") or 0) \
+            if c.get("AttractsDisease") else 0
+        out.append(r)
+    return out

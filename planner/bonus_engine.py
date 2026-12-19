@@ -21,7 +21,7 @@ import re
 from collections import defaultdict
 
 from planner import mechanics as m
-from planner.mechanics import Mods, strip
+from planner.mechanics import Mods, strip, clamp01
 
 
 # ---------------------------------------------------------------------
@@ -717,7 +717,51 @@ def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limit
             "extra": mine["extra"], "note": mine["note"],
             "bonuses_used": used, "bonuses_skipped": skipped,
         })
+        if a["skill_id"] == "Thieving":
+            # Kept for the same-area pickpocket pass below
+            sell = lambda i: (gd.items.get(i) or {}).get("sell_gp", 0)  # noqa: E731
+            per_success = mine["successes_per_cycle"] or 1
+            loot = [(i, k, c, q) for i, k, c, q in mine["outputs"] if k != "completion"]
+            rows[-1]["_thief"] = {
+                "spc": clamp01(mods["SameAreaPickpocketChance"]),
+                "group": (a["category"], strip(a["raw"].get("RecipeType") or "")),
+                "successes": per_success,
+                # Loot of ONE successful pickpocket (no completion table, no XP)
+                "loot": [(i, k, c, q / per_success) for i, k, c, q in loot],
+                "value": (sum(q * sell(i) for i, _, _, q in loot) + mine["gp"]) / per_success,
+            }
+    _same_area_pickpocket(rows)
     return rows
+
+
+def _same_area_pickpocket(rows):
+    """ThievingActionComponent.cs: after a successful pickpocket,
+    SameAreaPickpocketChance rolls; if it hits, every OTHER target in the
+    same location with the same recipe type that you've unlocked is also
+    pickpocketed, each with its own success chance (loot and coins only,
+    no XP). Adds that extra loot to each Thieving row."""
+    from collections import defaultdict
+    groups = defaultdict(list)
+    for r in rows:
+        if "_thief" in r:
+            groups[r["_thief"]["group"]].append(r)
+    for members in groups.values():
+        for r in members:
+            t = r["_thief"]
+            if not t["spc"]:
+                continue
+            others = [o for o in members if o is not r and o["can_do"]]
+            if not others:
+                continue
+            per_cycle = t["spc"] * t["successes"]          # extra rolls per cycle of this target
+            value = 0.0
+            for o in others:
+                s = o["success_chance"] or 1.0
+                for i, k, c, q in o["_thief"]["loot"]:
+                    r["outputs"].append((i, "same_area", c * s, q * s * per_cycle))
+                value += s * o["_thief"]["value"] * per_cycle
+            r["gp_hr"] = round(r["gp_hr"] + value * 3_600_000 / r["cycle_ms"])
+            r["note"] += f", +{t['spc']:.0%} same-area steals"
 
 
 # ---------------------------------------------------------------------
