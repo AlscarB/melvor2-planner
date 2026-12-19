@@ -1,238 +1,66 @@
 """
-Skill rates - every action in a skill, ranked by XP/hr, GP/hr or XP per GP.
-Click a row to open its full breakdown on the Action detail page.
-"""
-import re
+All skills - one row per skill: your level, the fastest XP and best GP you
+can do right now, and how long your next level takes. Click a row to open
+that skill's own page (which has the full ranked list).
 
+(The file is still called 1_Skill_rates.py so old links and git history keep
+working. Each skill's own page is drawn by app/skill_page.py.)
+"""
 import pandas as pd
 import streamlit as st
 
+from common import setup_page, sidebar_status, rates, profile, need_save_note, open_skill, SKILL_EMOJI, game_data
+from skill_page import xp_for, _hrs, mark_used_up, limited
 
-from common import setup_page, sidebar_status, game_data, rates, profile, icon, need_save_note, farm_setup_box
-# planner/ is importable once common.py has run (it adds the project folder to the path)
-from planner.bonus_engine import technique_targets
-
-setup_page("Skill rates", "📈")
-gd, _ = game_data()
-st.title("Skill rates")
+setup_page("All skills", "📈")
+st.title("All skills")
 need_save_note()
+st.caption("The fastest XP and best GP you can do right now in each skill. "
+           "Click a row to open that skill's page with every action ranked.")
 
-all_rates = rates()
-skills = sorted({r["skill"] for r in all_rates})
-
-# ---- Controls -----------------------------------------------------------
-c1, c2 = st.columns([1, 2])
-default = st.session_state.get("rates_skill", "Woodcutting")
-skill = c1.selectbox("Skill", skills, index=skills.index(default) if default in skills else 0)
-st.session_state["rates_skill"] = skill
-
-if skill == "Farming":
-    farm_setup_box()
-
-if skill == "Ranching":
-    st.info("Ranching is passive (it runs while you train other skills), so these rates are per animal. "
-            "The **Ranch planner** page compares full enclosures and checks your ranch's food and upkeep.")
-    st.page_link("views/6_Ranch_planner.py", label="Open the Ranch planner", icon="🐄")
-
-rank_options = ["Fastest XP", "Most GP", "Cheapest XP (XP per GP spent)"]
-if skill == "Agility":
-    rank_options.append("Fastest technique XP")
-sort_by = c2.radio(
-    "Rank by", rank_options, horizontal=True,
-    help="Cheapest XP only lists actions that cost money, ranked by how much XP each GP buys. "
-         "Fastest technique XP (Agility) ranks by XP for the course's main technique.")
-
-# Agility only: which training ground each path belongs to (Climbing Grounds etc.)
-raw_by_id = {a["action_id"]: a["raw"] for a in gd.actions}
+prof = profile()
+skills_me = (prof or {}).get("skills", {})
+by_skill = {}
+for r in mark_used_up(game_data()[0], rates()):
+    by_skill.setdefault(r["skill"], []).append(r)
 
 
-def ground(r):
-    raw = raw_by_id.get(r["action_id"], {})
-    return raw.get("LocationName") or re.sub(r"(?<=[a-z])(?=[A-Z])", " ", r["category"] or "")
+def best(rows, key):
+    """Best repeatable action you can do now (no boss drops, one-off items or used-up tools)."""
+    ok = [r for r in rows if r["unlock"] in ("ok", "equip") and not limited(r) and r[key] > 0]
+    return max(ok, key=lambda r: r[key], default=None)
 
 
-def tech_xp(r):
-    """XP per hour for the course's main technique (0 if it gives none)."""
-    main = r["extra"].get("main_technique")
-    return r["extra"].get(f"{main}_xp_per_hr", 0) if main else 0
+table, order = [], []
+for skill in sorted(by_skill):
+    rows = by_skill[skill]
+    fx, fg = best(rows, "xp_hr"), best(rows, "gp_hr")
+    me = skills_me.get(skill)
+    nxt = None
+    if me and me["level"] < 99 and fx and skill not in ("Farming", "Ranching"):
+        nxt = (xp_for(me["level"] + 1) - me["xp"]) / fx["xp_hr"]
+    table.append({
+        "Skill": f"{SKILL_EMOJI.get(skill, '')} {skill}",
+        "Level": me["level"] if me else None,
+        "Fastest XP": fx["name"] if fx else "-",
+        "XP/hr": round(fx["xp_hr"]) if fx else None,
+        "Best GP": fg["name"] if fg else "-",
+        "GP/hr": round(fg["gp_hr"]) if fg else None,
+        "Next level in": "99!" if me and me["level"] >= 99 else _hrs(nxt),
+    })
+    order.append(skill)
 
-
-def group_of(r):
-    """The game's own grouping for a skill's actions: Fishing areas, Crafting
-    categories, Thieving districts, Agility training grounds..."""
-    if skill == "Agility":
-        return ground(r)
-    c = r["category"] or "Other"
-    return gd.category_names.get(c) or re.sub(r"(?<=[a-z])(?=[A-Z])", " ", c)
-
-
-# ---- Sub-sections (the game's areas / categories) -----------------------
-skill_rows_all = [r for r in all_rates if r["skill"] == skill]
-groups = {}
-for r in skill_rows_all:
-    groups.setdefault(group_of(r), []).append(r)
-# Same order as the game: lowest level first
-order = sorted(groups, key=lambda g: (min(r["level_req"] or 0 for r in groups[g]), g))
-ground_pick = "All"
-if len(order) > 1:
-    has_save = profile() is not None
-
-    def group_label(g):
-        if g == "All":
-            return "All"
-        if not has_save:
-            return g
-        rows_g = groups[g]
-        return f"{g} ({sum(r['unlock'] in ('ok', 'equip') for r in rows_g)}/{len(rows_g)})"
-    ground_pick = st.segmented_control(
-        "Area / category", ["All"] + order, default="All", format_func=group_label,
-        key=f"group_{skill}", help="The game's own groups for this skill. The numbers are how many "
-                                   "you've unlocked out of the total.") or "All"
-
-f1, f2 = st.columns(2)
-only_can_do = f1.toggle("Only what I can do now", value=profile() is not None, disabled=profile() is None,
-                        help="Hides anything you haven't unlocked: level, Agility courses, shop upgrades, "
-                             "Astrology nodes, guild ranks... Actions that only need an item from your bank "
-                             "equipped to your toolbelt are kept (marked in Needs).")
-hide_limited = f2.toggle("Hide recipes needing boss drops / one-off items", value=True,
-                         help="Some recipes need ingredients no skill can make (boss drops, quest items). "
-                              "They can look amazing on paper but you can't repeat them for an hour.")
-
-# ---- Build the table ---------------------------------------------------
-rows = list(skill_rows_all)
-if ground_pick != "All":
-    rows = [r for r in rows if group_of(r) == ground_pick]
-if only_can_do:
-    rows = [r for r in rows if r["unlock"] in ("ok", "equip")]
-if hide_limited:
-    rows = [r for r in rows if not r["has_limited_input"]]
-if sort_by.startswith("Fastest"):
-    rows.sort(key=lambda r: -r["xp_hr"])
-elif sort_by.startswith("Most"):
-    rows.sort(key=lambda r: -r["gp_hr"])
-elif sort_by.startswith("Fastest technique"):
-    rows.sort(key=lambda r: -tech_xp(r))
-else:
-    rows = [r for r in rows if r["xp_per_gp"]]
-    rows.sort(key=lambda r: -r["xp_per_gp"])
-
-if not rows:
-    st.warning("Nothing matches those filters.")
-    sidebar_status()
-    st.stop()
-
-table = pd.DataFrame([{
-    "": icon(r["name"], r["skill"]),
-    "Action": r["name"],
-    "Level": r["level_req"],
-    "XP/hr": r["xp_hr"],
-    "Base XP/hr": r["base_xp_hr"],
-    "GP/hr": r["gp_hr"],
-    "Success": round(r["success_chance"] * 100),
-    "Needs": ", ".join(r["missing_short"]),
-    "Notes": r["note"] or "",
-} for r in rows])
-
-# Agility: training ground, main technique and its XP per hour
-if skill == "Agility":
-    table.insert(3, "Grounds", [ground(r) for r in rows])
-    table.insert(5, "Technique", [r["extra"].get("main_technique") or "-" for r in rows])
-    table.insert(6, "Technique XP/hr", [tech_xp(r) for r in rows])
-
-# Farming: harvest per plot after pests/disease, and protection vs value
-# (the game shows these as e.g. "4 / 19" on each plot)
-if skill == "Farming":
-    table.insert(3, "Harvest", [r["extra"].get("harvest") for r in rows])
-    table.insert(4, "Lost", [round(r["extra"].get("loss", 0) * 100) for r in rows])
-    table.insert(5, "Pests", [r["extra"].get("pest", "") for r in rows])
-    table.insert(6, "Disease", [r["extra"].get("disease", "") for r in rows])
-
-# XP per GP only means something for actions that cost money, so only show it
-# when ranking by it (otherwise the column would be mostly empty)
-if sort_by.startswith("Cheapest"):
-    table.insert(6, "XP per GP", [r["xp_per_gp"] for r in rows])
-
-st.caption(f"{len(rows)} actions. GP values use bank sell prices: items made minus items used, plus coins. "
-           "Click a row for the full breakdown.")
+# Rates per plot / per animal aren't comparable with active skills
+st.caption("Farming is per plot and Ranching per animal, since both run on their own in the background "
+           "(so no time to next level). Actions that use up limited items, like Golden Fallen Star, "
+           "are left out: see Money making for those.")
 event = st.dataframe(
-    table, hide_index=True, use_container_width=True, height=560,
+    pd.DataFrame(table), hide_index=True, width="stretch", height=640,
     on_select="rerun", selection_mode="single-row",
-    column_config={
-        "": st.column_config.ImageColumn(width="small"),
-        "XP/hr": st.column_config.NumberColumn(format="localized"),
-        "Base XP/hr": st.column_config.NumberColumn(format="localized",
-                                                    help="No bonuses and full success chance (Agility: technique levels maxed)"),
-        "GP/hr": st.column_config.NumberColumn(format="localized"),
-        "Technique XP/hr": st.column_config.NumberColumn(
-            format="localized", help="XP for the course's main technique. Other techniques in the "
-                                     "course get a quarter of this (see Action detail)."),
-        "XP per GP": st.column_config.NumberColumn(format="%.3f"),
-        "Harvest": st.column_config.NumberColumn(help="Per plot, after compost and other bonuses and "
-                                                 "after pests/disease (before the doubling chance)."),
-        "Lost": st.column_config.NumberColumn(format="%d%%", help="Harvest lost to pests and disease."),
-        "Pests": st.column_config.TextColumn(help="Your protection / the crop's pest value, like the game shows."),
-        "Disease": st.column_config.TextColumn(help="Your protection / the crop's disease value."),
-        "Success": st.column_config.ProgressColumn(format="%d%%", min_value=0, max_value=100,
-                                                  help="Cooking/Thieving: success at your level. Agility: laps "
-                                                       "with no restart. Hunting: chance to trap on the first try."),
-        "Needs": st.column_config.TextColumn(width="medium",
-                                             help="What you still need. Full wording is listed under the table."),
-    },
-)
-
-# Streamlit tables can't show a tooltip on a single cell, so the full
-# sentences for anything blocked go in a list under the table instead
-blocked = [r for r in rows if r["missing"]]
-if blocked:
-    with st.expander(f"What's blocking {len(blocked)} of these", expanded=False):
-        for r in blocked:
-            st.markdown(f"**{r['name']}**: " + "; ".join(r["missing"]))
-
-# ---- Agility: what each technique level opens up ---------------------------
-if skill == "Agility" and profile():
-    st.subheader("Technique targets")
-    st.caption("Obstacles hit 100% success once your technique level is 1 above their difficulty, "
-               "so these are the levels worth aiming for. Techniques cap at level 40. "
-               "Time = XP still needed / your best technique XP rate right now.")
-    t_rows = []
-    for t in technique_targets(gd, profile(), all_rates):
-        nxt = t["steps"][0] if t["steps"] else None
-        if nxt and nxt["hours"] is not None:
-            when = f"{nxt['hours'] * 60:.0f} min" if nxt["hours"] < 1 else f"{nxt['hours']:.1f} hrs"
-        else:
-            when = "-" if not nxt else "no course to train it yet"
-        # Short cell: paths you can run now, then a count of locked ones
-        if nxt:
-            open_now = [o for o in nxt["opens"] if not o.endswith("(locked)")]
-            n_locked = len(nxt["opens"]) - len(open_now)
-            cell = ", ".join(open_now) or "Only locked paths"
-            if open_now and n_locked:
-                cell += f" +{n_locked} locked"
-        t_rows.append({
-            "Technique": t["technique"], "Level": t["level"],
-            "Best place to train": f"{t['best_name']} ({t['best_xp_hr']:,}/hr)" if t["best_name"] else "Not unlocked",
-            "Next target": f"Level {nxt['level']}" if nxt else "All 100% (or capped)",
-            "Gets to 100%": cell if nxt else "",
-            "Time": when,
-        })
-        t_rows[-1]["_steps"] = t["steps"]
-    st.dataframe(pd.DataFrame(t_rows).drop(columns="_steps"), hide_index=True, use_container_width=True,
-                 column_config={"Gets to 100%": st.column_config.TextColumn(width="large")})
-    # Full list (table cells can't show long text on hover)
-    with st.expander("Every target level, and the paths each one gets to 100%"):
-        for t in t_rows:
-            if not t["_steps"]:
-                continue
-            st.markdown(f"**{t['Technique']}** (level {t['Level']})")
-            for s_ in t["_steps"]:
-                hrs = s_["hours"]
-                when = "" if hrs is None else (f", ~{hrs * 60:.0f} min" if hrs < 1 else f", ~{hrs:.1f} hrs")
-                st.markdown(f"- Level {s_['level']} ({s_['xp_left']:,.0f} XP{when}): " + ", ".join(s_["opens"]))
-
-# Clicking a row opens that action on the detail page
+    column_config={"XP/hr": st.column_config.NumberColumn(format="localized"),
+                   "GP/hr": st.column_config.NumberColumn(format="localized")})
 picked = event.selection.rows if event and event.selection else []
 if picked:
-    st.session_state["detail_action"] = rows[picked[0]]["action_id"]
-    st.switch_page("views/2_Action_detail.py")
+    open_skill(order[picked[0]])
 
 sidebar_status()

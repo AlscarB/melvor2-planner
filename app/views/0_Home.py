@@ -36,12 +36,13 @@ with st.container(border=True):
     a.markdown(
         "**1. Load your save** (below). Either upload your `.sav` file, or copy your save string "
         "from the game's save export option and paste it in. Without a save you still get base rates.\n\n"
-        "**2. Pick a skill on the left** (on a phone, tap the arrow at the top left). Each one opens "
-        "its fastest XP, best GP and cheapest XP, split into the game's own areas and categories.")
+        "**2. Pick a skill on the left** (on a phone, tap the arrow at the top left). Each skill has "
+        "its own page: your level and time to the next one, then every action ranked by fastest XP, "
+        "best GP or cheapest XP, split into the game's own areas and categories.")
     b.markdown(
         "**Good first stops:**\n"
         "- **Money making**: your best GP per hour, plus farming, mill and ranch income on top\n"
-        "- **Skill rates**: fastest XP for any skill\n"
+        "- **All skills**: the fastest XP and best GP in every skill, side by side\n"
         "- **Item finder**: every way to get an item, and how long it takes to make from scratch\n"
         "- **Quests**: what to do next, and what each quest unlocks\n\n"
         f"Spotted a wrong number? [Tell me on GitHub]({FEEDBACK_URL}).")
@@ -142,6 +143,6 @@ for n, skill in enumerate(sorted(gd.guild_ranks)):
         overrides.pop(skill, None)
 
 st.success("All set. Pick a skill on the left, or a page from the top bar. "
-           "**Money making** and **Skill rates** are good places to start.")
+           "**Money making** and **All skills** are good places to start.")
 
 sidebar_status()

@@ -290,11 +290,13 @@ def _refresh_planner():
     st.rerun()                        # the page's own planner imports pick up the new code
 
 
-def setup_page(title, icon_emoji):
+def setup_page(title, icon_emoji, skill=None):
     """Same look on every page. Call first on each page, and call
-    sidebar_status() last (so it reflects a save loaded on this click)."""
+    sidebar_status() last (so it reflects a save loaded on this click).
+    skill: set on a skill's own page, so the skill list highlights it."""
     _refresh_planner()
     _CURRENT["page"] = title
+    _CURRENT["skill"] = skill
     st.set_page_config(page_title=f"{title} | {SITE_NAME}", page_icon=icon_emoji, layout="wide")
     st.markdown(THEME_CSS, unsafe_allow_html=True)
 
@@ -324,8 +326,10 @@ COMBAT_STYLE = {"Attack": "Melee", "Strength": "Melee", "Defence": "Melee", "Ran
 
 # Filled in by Home.py (the router) before each page runs, so the skill list
 # sits at the top of the sidebar but is drawn last (with this click's state)
-_CURRENT = {"page": None}
+_CURRENT = {"page": None, "skill": None}
 _SIDEBAR = {"slot": None}
+# Each skill's own page (Home.py fills this in): {"Fishing": StreamlitPage, ...}
+SKILL_PAGES = {}
 
 
 def skill_target(skill):
@@ -336,16 +340,25 @@ def skill_target(skill):
         return "views/6_Ranch_planner.py"
     if skill == "Astrology":
         return "views/5_Astrology.py"
-    return "views/1_Skill_rates.py"
+    if skill == "Cooking":
+        return "views/8_Cooking_planner.py"
+    return SKILL_PAGES.get(skill, "views/1_Skill_rates.py")
+
+
+def open_skill(skill):
+    """Jump to a skill's page (used by the skill list and the All skills table)."""
+    if skill in SKILL_GROUPS["Combat"]:
+        st.session_state["combat_train"] = skill
+    st.switch_page(skill_target(skill))
 
 
 def _selected_skill():
+    if _CURRENT["skill"]:
+        return _CURRENT["skill"]
     page = _CURRENT["page"]
-    if page == "Skill rates":
-        return st.session_state.get("rates_skill")
     if page == "Combat":
         return st.session_state.get("combat_train")
-    return {"Ranch planner": "Ranching", "Astrology": "Astrology"}.get(page)
+    return {"Ranch planner": "Ranching", "Astrology": "Astrology", "Cooking": "Cooking"}.get(page)
 
 
 def _xp_share(skill_row):
@@ -371,7 +384,7 @@ def skill_list():
             st.markdown(f'<div class="skill-group">{group}</div>', unsafe_allow_html=True)
             for name in names:
                 row = skills.get(name)
-                level = f"  ·  **{row['level']}**/99" if row else ""
+                level = f" **{row['level']}/99**" if row else ""
                 if st.button(f"{SKILL_EMOJI[name]} {name}{level}", key=f"sk_{name}", width="stretch",
                              type="primary" if name == picked else "secondary"):
                     clicked = name
@@ -379,11 +392,7 @@ def skill_list():
                     st.markdown(f'<div class="xpbar"><div style="width:{_xp_share(row) * 100:.0f}%"></div></div>',
                                 unsafe_allow_html=True)
     if clicked:
-        if clicked in SKILL_GROUPS["Combat"]:
-            st.session_state["combat_train"] = clicked
-        else:
-            st.session_state["rates_skill"] = clicked
-        st.switch_page(skill_target(clicked))
+        open_skill(clicked)
 
 
 def sidebar_status():
@@ -436,17 +445,29 @@ THEME_CSS = """
   /* Locked / can't do: the game's red-orange */
   .locked { color: #e8613c; font-weight: 600; }
 
-  /* Skill list */
+  /* Skill list: roomy rows, name on the left, level on the right, XP bar under */
   .st-key-skill_list { gap: 0 !important; }
-  .st-key-skill_list .skill-group { color: #a89878; font-size: .8rem; padding: .7rem 0 .3rem .5rem; }
-  .st-key-skill_list button { justify-content: flex-start !important; min-height: 0; padding: .15rem .5rem;
-                              border: none; background: transparent; }
-  .st-key-skill_list button > div, .st-key-skill_list button [data-testid="stMarkdownContainer"] {
-      justify-content: flex-start !important; text-align: left !important; width: 100%; }
+  .st-key-skill_list .skill-group { color: #c9a95c; font-size: .78rem; font-weight: 600;
+                                    text-transform: uppercase; letter-spacing: .6px;
+                                    padding: 1.1rem 0 .35rem .55rem; }
   .st-key-skill_list [data-testid="stElementContainer"] { margin: 0 !important; }
+  .st-key-skill_list button { justify-content: flex-start !important; min-height: 0;
+                              padding: .42rem .55rem .3rem; border: none; background: transparent;
+                              border-radius: 6px; }
   .st-key-skill_list button:hover { background: #2a2218; }
-  .st-key-skill_list button p { font-size: .9rem; }
-  .st-key-skill_list .xpbar { height: 3px; background: #2a2218; margin: 0 .5rem .25rem .5rem; border-radius: 2px; }
+  /* Streamlit wraps the label in div > span > span > div > p: stretch each layer
+     to full width so the level can sit on the right */
+  .st-key-skill_list button > div, .st-key-skill_list button span,
+  .st-key-skill_list button [data-testid="stMarkdownContainer"] {
+      justify-content: flex-start !important; text-align: left !important; width: 100%; display: block; }
+  .st-key-skill_list [data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
+  .st-key-skill_list .skill-group { display: block; line-height: 1.2; }
+  .st-key-skill_list button p { font-size: .95rem; display: flex; justify-content: space-between;
+                                width: 100%; gap: .5rem; }
+  .st-key-skill_list button p strong { font-weight: 600; color: #e9dcc0; }
+  .st-key-skill_list button[kind="primary"] p strong { color: #fff; }
+  .st-key-skill_list .xpbar { height: 3px; background: #2a2218; margin: 0 .55rem .4rem .55rem;
+                              border-radius: 2px; }
   .st-key-skill_list .xpbar div { height: 3px; background: #3fa9f5; border-radius: 2px; }
 
   /* Phones: tighter padding, tables scroll sideways instead of squashing */

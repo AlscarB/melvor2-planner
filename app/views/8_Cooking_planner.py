@@ -18,9 +18,9 @@ from common import setup_page, sidebar_status, game_data, profile, rank_override
 # planner/ is importable once common.py has run (it adds the project folder to the path)
 from planner import cooking as ck
 
-setup_page("Cooking planner", "🍳")
+setup_page("Cooking", "🍳")
 gd, _ = game_data()
-st.title("Cooking planner")
+st.title("🍳 Cooking")
 st.caption("Every attempt takes 3 s. Your chance to succeed is (69 + your Cooking level) ÷ (69 + the recipe's "
            "difficulty). A burn still **uses up the ingredients** but gives no XP and no food, so a "
            "high-XP recipe that burns a lot can waste more of your stock than it's worth.")
