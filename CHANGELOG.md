@@ -1,0 +1,91 @@
+# Changelog
+
+<!--
+How to add an entry (the site's Changelog page reads this file):
+
+## 2026-12-21                      <- a date heading (newest at the top)
+### New: Short title               <- one entry. Start with New, Improved, Fixed or Game data
+- What changed, in plain words     <- dot points under it
+- Another point
+
+Categories: New, Improved, Fixed, Game data. For a Game data entry, put the
+game version in the title (e.g. "Game data: 0.11.9-alpha.6") and the page
+links it to Patch notes. Anything inside these arrows is ignored.
+-->
+
+## 2026-12-20
+### New: Changelog
+- This page: every site update, newest first, with filters by type
+- The Home page shows the latest update
+
+### Fixed: Shop items the game hides
+- Cowhide and the Green, Blue, Red and Black Dragonhide are still in the game files but hidden in the shop, so the planner no longer suggests buying them
+
+### Fixed: Shop items you can't buy yet
+- Shop items now check their requirements (Mastery Guild ranks, levels, earlier purchases, quests) before any page suggests them
+- The Item finder says what's missing, e.g. "Guild: Skilled Hunter"
+
+### Improved: AFK plan colours
+- What a session uses is shown in red and what it banks in green
+
+### New: AFK plan
+- A second view on the Levelling path page for sessions you set and leave (overnight, at work)
+- Each session is one action; processing runs until the session ends or your materials run out
+- Sessions are picked by also checking what they set up for the next one, so gather → process chains form
+- Every session explains why it was picked, what it uses and what it banks
+
+### New: Levelling path
+- The order to train skills in for the most levels per hour
+- Looks a few levels ahead so it doesn't skip a skill that's about to unlock a faster action
+- Counts the time to gather ingredients, and the XP the gathering skills get
+- Goals: hours you have, a total level, or every skill to at least a level
+- Optional combat skills, background Farming and Ranch levels, and key unlocks along the way
+
+## 2026-12-19
+### New: Prayer page
+- Best ways to get Prayer points: enemies, Thieving, Hunting and blessed logs, ranked per hour
+- Your bank, cheapest per point first, so you keep the valuable items
+- How long your points last against an enemy, including its own bone drops
+- Prayer XP per hour and per point for every prayer you have
+
+### New: A page per skill
+- Every skill has its own page and web address (e.g. /fishing) with your level, XP bar and time to the next level
+- A Level to box: hours to reach a target level
+- Skill rates became All skills: one row per skill, side by side
+- Cooking planner renamed to Cooking
+
+### Improved: Melvor-style layout
+- Page links moved to a top bar; the left sidebar is now a skill list with levels and XP bars, like the game
+- Skill rates split into the game's own areas and categories
+- Start here box on Home, a Feedback page, and phone layouts checked
+- Farm plot counts, watering, compost and flowers read from your save
+
+### New: Money making
+- Skill actions, enemies, dungeons and crafting chains ranked by GP per active hour
+- Actions that use up limited items (Sightings Logs, Lockpicks) listed separately with how long your stock lasts
+- Passive income from farming, the Grain Mill and your ranch, plus your best combo total
+
+## Before 19 Dec 2026
+### New: Patch notes
+- Compares two game versions field by field and shows what changed, with an "Affects me" filter
+
+### Improved: More bonuses counted
+- Woodcutting instant cut, weak spot and double damage; Farming pests and disease; Thieving stun avoidance, stage skips and same-area steals; Mining stone and essence; situational combat bonuses
+
+### New: Quests page
+- Quest status and step progress from your save, how to do each task, rewards and what each quest unlocks
+
+### New: Item finder
+- Every way to get an item, and how long it takes to make from scratch
+
+### New: Cooking planner
+- Burn chance, XP per ingredient, cooking what's in your bank, and a levelling route
+
+### New: Combat
+- Gear optimiser from your bank, best enemies for XP and GP with a danger rating, prayers, Slayer and dungeons
+
+### New: Ranch planner
+- Animals compared per enclosure, plus your ranch's output and upkeep
+
+### New: The website
+- Skill rates, action detail, Astrology advisor, Agility and Hunting, all using your save's levels and bonuses

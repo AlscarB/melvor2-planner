@@ -27,6 +27,15 @@ st.markdown(
     "Load your save and every number uses **your** levels and bonuses."
 )
 
+# Latest site update, from CHANGELOG.md
+from planner import changelog as _cl          # noqa: E402 (planner/ is on the path once common runs)
+_latest = _cl.load()
+if _latest:
+    _e = _latest[0]
+    a_, b_ = st.columns([5, 1])
+    a_.caption(f"🆕 Latest update ({_cl.nice_date(_e['date'])}): {_e['icon']} {_e['title']}")
+    b_.page_link("views/15_Changelog.py", label="All updates")
+
 # ---------------------------------------------------------------------
 # Start here
 # ---------------------------------------------------------------------
