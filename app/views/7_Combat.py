@@ -13,7 +13,7 @@ import streamlit as st
 from common import (setup_page, sidebar_status, game_data, profile, rank_overrides, icon, item_name, gp,
                     need_save_note, COMBAT_STYLE)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
-from planner import combat as cb, combat_guild as cg
+from planner import combat as cb, combat_guild as cg, slayer_plan as sp
 from planner.progress import task_text
 
 setup_page("Combat", "⚔️")
@@ -505,51 +505,123 @@ with tab_slayer:
     else:
         lo, stance, spell, prayers = chosen
         masters = cb.slayer_table(cd, gd, prof, lo, stance, spell, prayers, mods, xp_mods)
-        masters.sort(key=lambda m: (not m["unlocked"], m["task_len"][0]))     # yours first, easiest first
-        st.caption("Each kill ON TASK gives Slayer XP (enemy HP / 8 + 4) and Slayer coins (0.1 x HP^1.15), "
-                   "on top of normal combat XP and drops. Masters pick evenly from the enemies in their areas "
-                   "(minus ones you've blocked); task length is random between the base and base + 3 x your "
-                   "Slayer level.")
-        # ---- Your tasks right now
+        metric = st.radio("Optimise for", list(sp.METRICS), format_func=lambda k: sp.METRICS[k], horizontal=True,
+                          key="sl_metric", help="Which reward the reroll and block advice aims for. Rerolls and "
+                                                "blocks always cost Slayer coins.")
+        unit = {"coins": "coins/hr", "xp": "Slayer XP/hr", "guild": "guild pts/hr"}[metric]
+        for m in masters:
+            m["plan"] = sp.reroll_plan(m["rows"], m["reroll_cost"], metric)
+        masters.sort(key=lambda m: (not m["unlocked"], -m["plan"]["rate"]))     # yours first, best first
+        st.caption("Each kill ON TASK gives Slayer XP (enemy HP / 8 + 4) and Slayer coins (0.1 x HP^1.15), on top "
+                   "of normal combat XP and drops. There's no bonus for finishing a task, and the next task starts "
+                   "straight away. Masters pick evenly from the enemies in their areas you haven't blocked; task "
+                   "length is random between the base and base + 3 x your Slayer level.")
+        st.caption("Rates are **long-run**: total over many tasks / total time, so slow tasks count for more "
+                   "(they take longer). They assume you reroll the tasks marked Reroll below.")
+
+        # ---- Your tasks right now: keep or reroll?
         current = [m for m in masters if m["current"]]
         if current:
             st.subheader("Your tasks now")
-            st.dataframe(pd.DataFrame([{
-                "Master": m["name"], "Task": m["current"]["name"],
-                "Progress": f"{m['current']['progress']} / {m['current']['length']}",
-                "Time left": (f"{m['current']['hrs_left'] * 60:.0f} min" if m["current"]["hrs_left"] is not None
-                              and m["current"]["hrs_left"] < 1 else
-                              f"{m['current']['hrs_left']:.1f} hrs" if m["current"]["hrs_left"] is not None else "-"),
-                "Coins left": m["current"]["coins_left"], "Danger": m["current"]["danger"]}
-                for m in current]), hide_index=True, use_container_width=True)
+            now_rows = []
+            for m in current:
+                c = m["current"]
+                if c["row"]:
+                    yes, why = sp.should_reroll_now(c["row"], c["left"], m["plan"]["rate"], m["reroll_cost"], metric)
+                else:
+                    yes, why = False, "-"
+                now_rows.append({
+                    "Master": m["name"], "Task": c["name"], "Progress": f"{c['progress']} / {c['length']}",
+                    "Time left": hrs_text(c["hrs_left"]), "Coins left": round(c["coins_left"]),
+                    "Danger": c["danger"], "Advice": ("🔁 Reroll" if yes else "✅ Keep"), "Why": why,
+                    "Reroll cost": m["reroll_cost"]})
+            st.dataframe(pd.DataFrame(now_rows), hide_index=True, width="stretch",
+                         column_config={"Coins left": st.column_config.NumberColumn(format="localized"),
+                                        "Reroll cost": st.column_config.NumberColumn(format="localized")})
+            wallet = ((prof or {}).get("wallet") or {}).get("SlayerCoins")
+            if wallet is not None:
+                st.caption(f"You have {wallet:,} Slayer coins.")
+
         # ---- Masters compared
         st.subheader("Masters")
         st.dataframe(pd.DataFrame([{
             "Master": m["name"], "Unlocked": m["unlocked"], "Enemies": len(m["rows"]),
             "Task length": f"{m['task_len'][0]}-{m['task_len'][1]}",
-            "Avg task": (f"{m['avg_task_hrs'] * 60:.0f} min" if m["avg_task_hrs"] < 1 else f"{m['avg_task_hrs']:.1f} hrs"),
-            "Coins per task": round(m["avg_coins_task"]), "Slayer XP/hr": round(m["avg_slayer_xp_hr"]),
-            "Too risky": f"{m['risky']} of {len(m['rows'])}", "Reroll": m["reroll_cost"]}
-            for m in masters]), hide_index=True, use_container_width=True,
+            "Avg task": hrs_text(m["avg_task_hrs"]) if m["avg_task_hrs"] else "-",
+            f"Best {unit}": round(m["plan"]["rate"], 1 if metric == "guild" else 0),
+            "Coins/hr (safe tasks)": round(m["avg_coins_hr"]), "Slayer XP/hr (safe tasks)": round(m["avg_slayer_xp_hr"]),
+            "Reroll": f"{len(m['plan']['reroll'])} of {len(m['rows'])}",
+            "Block slots": f"{m['block_slots_open']} of {m['block_slots']}",
+            "Reroll cost": m["reroll_cost"]}
+            for m in masters]), hide_index=True, width="stretch",
             column_config={"Unlocked": st.column_config.CheckboxColumn(),
-                           "Coins per task": st.column_config.NumberColumn(format="localized"),
-                           "Slayer XP/hr": st.column_config.NumberColumn(format="localized"),
-                           "Too risky": st.column_config.TextColumn(
-                               help="Enemies on their list you'd struggle with right now; worth rerolling "
-                                    "(costs Slayer coins) or blocking.")})
-        pick = st.selectbox("Enemies a master can give you", [m["name"] for m in masters if m["rows"]])
+                           f"Best {unit}": st.column_config.NumberColumn(
+                               format="localized" if metric != "guild" else "%.1f",
+                               help="Long-run, rerolling the tasks the advice says to (reroll costs taken off "
+                                    "for coins). Negative = you'd spend more on rerolls than you earn: not worth "
+                                    "it with this gear yet."),
+                           "Coins/hr (safe tasks)": st.column_config.NumberColumn(
+                               format="localized", help="Long-run if you only ever got the tasks you can do "
+                                                        "(ignores the cost of rerolling the too risky ones)."),
+                           "Slayer XP/hr (safe tasks)": st.column_config.NumberColumn(
+                               format="localized", help="Long-run if you only ever got the tasks you can do."),
+                           "Reroll": st.column_config.TextColumn(
+                               help="Tasks worth rerolling: too risky with this setup, or slow for what they give."),
+                           "Reroll cost": st.column_config.NumberColumn(format="localized")})
+
+        # ---- One master in detail: its enemies, rerolls and blocks
+        pick = st.selectbox("Master in detail", [m["name"] for m in masters if m["rows"] or m["blocked_rows"]],
+                            key="sl_pick")
         m = next(x for x in masters if x["name"] == pick)
+        plan = m["plan"]
+        if m["rows"] and len(plan["reroll"]) >= len(m["rows"]):
+            st.warning(f"Every task {m['name']} gives is too risky or too slow with this setup: not worth it yet.")
+        elif plan["rate"] < 0:
+            st.warning(f"With this setup most of {m['name']}'s tasks are too risky, so rerolls cost more than you'd "
+                       "earn. Better gear (or blocks) first.")
         st.dataframe(pd.DataFrame([{
-            "Enemy": r["name"], "Area": r["area"], "HP": r["hp"], "Kills/hr": round(r["kills_hr"]),
-            "Slayer XP/hr": round(r["slayer_xp_hr"]), "Coins/hr": round(r["coins_hr"]),
-            "Combat XP/hr": round(r["combat_xp_hr"]), "GP/hr": round(r["gp_hr"]),
-            "Guild pts/hr": round(r["guild"]["points_hr"], 1),
-            "Avg task": (f"{r['task_hrs'] * 60:.0f} min" if r["task_hrs"] is not None and r["task_hrs"] < 1
-                         else f"{r['task_hrs']:.1f} hrs" if r["task_hrs"] is not None else "-"),
-            "Danger": r["danger"]} for r in sorted(m["rows"], key=lambda r: -r["slayer_xp_hr"])]),
-            hide_index=True, use_container_width=True,
+            "Enemy": r["name"] + (" (blocked)" if r["blocked"] else ""), "Area": r["area"], "HP": r["hp"],
+            "Kills/hr": round(r["kills_hr"]), "Avg task": hrs_text(r["task_hrs"]),
+            "Coins/task": round(r["coins_per_task"]), "Coins/hr": round(r["coins_hr"]),
+            "Slayer XP/hr": round(r["slayer_xp_hr"]), "Guild pts/hr": round(r["guild"]["points_hr"], 1),
+            "Combat XP/hr": round(r["combat_xp_hr"]), "Danger": r["danger"],
+            "Advice": "-" if r["blocked"] else ("🔁 Reroll: " + plan["reroll"][r["enemy"]]
+                                                if r["enemy"] in plan["reroll"] else "✅ Do it")}
+            for r in sorted(m["rows"], key=lambda r: -(sp.reward(r, metric) / r["task_hrs"] if r["task_hrs"] else -1))
+            + m["blocked_rows"]]),
+            hide_index=True, width="stretch",
             column_config={c: st.column_config.NumberColumn(format="localized")
-                           for c in ("Slayer XP/hr", "Coins/hr", "Combat XP/hr", "GP/hr")})
+                           for c in ("Coins/task", "Coins/hr", "Slayer XP/hr", "Combat XP/hr")})
+
+        # Block advice
+        free = m["block_slots_open"] - len(m["blocked_rows"])
+        if m["block_slots_open"] == 0:
+            st.caption(f"No block slots yet: the first unlocks after 5 tasks with {m['name']} "
+                       f"({m['block_slots']} slots in all; the last needs the Veteran Slayer guild rank).")
+        else:
+            picks, start_rate = sp.best_blocks(m["rows"] + m["blocked_rows"], m["block_slots_open"], metric)
+            best_names = [p_["name"] for p_ in picks]
+            now_names = [r["name"] for r in m["blocked_rows"]]
+            if picks:
+                gain = picks[-1]["rate_after"] - start_rate
+                text = (f"**Best blocks for {m['name']}** ({m['block_slots_open']} slot"
+                        f"{'s' if m['block_slots_open'] != 1 else ''}): "
+                        + ", ".join(f"{p_['name']} ({p_['why'].lower()})" for p_ in picks)
+                        + f". Long-run {unit} {start_rate:,.0f} → {picks[-1]['rate_after']:,.0f} "
+                          f"if you'd otherwise do every task.")
+                if metric == "coins" and gain > 0 and m["block_cost"]:
+                    new_blocks = len([n_ for n_ in best_names if n_ not in now_names])
+                    if new_blocks:
+                        text += (f" The {new_blocks} new block{'s' if new_blocks != 1 else ''} cost "
+                                 f"{m['block_cost'] * new_blocks:,} coins, paid back in about "
+                                 f"{hrs_text(m['block_cost'] * new_blocks / gain)}.")
+                if sorted(best_names) == sorted(now_names):
+                    st.success("Your blocks are already the best ones. " + text)
+                else:
+                    st.info(text + (f" You're blocking: {', '.join(now_names)}." if now_names else "")
+                            + (f" {free} slot{'s' if free != 1 else ''} free." if free > 0 else ""))
+            else:
+                st.caption("Blocking wouldn't help here: every enemy is about as good as the average.")
 
 # =====================================================================
 # 5. Dungeons

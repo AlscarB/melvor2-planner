@@ -14,6 +14,15 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-21
+### Improved: Slayer
+- Keep or reroll advice for your current tasks, worked out from the reroll cost and your long-run rate
+- Best blocks for each master (too risky enemies first, then the slowest), with how long the block cost takes to pay back
+- Pick what to optimise for: Slayer coins, Slayer XP or guild points
+- Masters compared by their long-run rate with rerolls: a master whose tasks are mostly too risky shows as not worth it yet
+
+### Fixed: Slayer averages
+- Master rates are now total over many tasks / total time, so slow tasks count for more (they take longer). Before, one fast enemy could make a master look better than it is
+
 ### New: Combat Mastery Guild progress
 - Best enemies can rank by Guild pts/hr: how fast a fight completes your unfinished Attack, Strength, Defence, Ranged, Magic, Hitpoints, Prayer and Slayer guild tasks
 - Each enemy shows the guild task it finishes next, and every task it moves with your saved progress

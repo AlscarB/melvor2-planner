@@ -1237,23 +1237,31 @@ def slayer_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra
         unlocked = not profile or all(condition_met(strip(q["Type"]), q.get("Data") or {}, profile, gd) is not False
                                       for q in m.get("UnlockRequirements") or [])
         blocked = set(saved.get(mid, {}).get("blocked", []))
-        enemies = []
+        enemies, blocked_rows = [], []
         for a in m.get("Areas") or []:
             for e in cd.areas.get(strip(a), {}).get("Enemies") or []:
                 eid = strip(e)
-                if eid not in blocked and eid in fights and eid not in [x["enemy"] for x in enemies]:
-                    enemies.append(fights[eid])
+                if eid in fights and eid not in [x["enemy"] for x in enemies + blocked_rows]:
+                    (blocked_rows if eid in blocked else enemies).append(fights[eid])
         lo_len = m["BaseTaskLength"]
         hi_len = m["BaseTaskLength"] + 3 * slayer_lvl
         avg_len = (lo_len + hi_len) / 2
-        rows = []
-        for f in enemies:
+        def task_row(f, is_blocked):
             sxp, coins = slayer_per_kill(f["hp"])
             sxp *= 1 + xp_mods.get("Slayer", 0)
             hrs = avg_len / f["kills_hr"] if f["kills_hr"] else None
-            rows.append({**f, "slayer_xp_hr": sxp * f["kills_hr"], "coins_hr": coins * f["kills_hr"],
-                         "coins_per_task": coins * avg_len, "task_hrs": hrs})
+            return {**f, "slayer_xp_hr": sxp * f["kills_hr"], "coins_hr": coins * f["kills_hr"],
+                    "coins_per_task": coins * avg_len, "task_hrs": hrs, "blocked": is_blocked}
+        rows = [task_row(f, False) for f in enemies]
+        blocked_rows = [task_row(f, True) for f in blocked_rows]
         n = len(rows) or 1
+        # Block slots you've unlocked (by tasks done with this master / guild rank)
+        slots_open = sum(1 for b in m.get("BlockSlots") or []
+                         if not profile or all(condition_met(strip(q["Type"]), q.get("Data") or {}, profile, gd)
+                                               is True for q in b.get("UnlockRequirements") or []))
+        # Long-run rates: time-weighted (slow tasks take longer, so they count for more)
+        ok = [r for r in rows if r["task_hrs"] and r["danger"] != "Too risky"]
+        ok_t = sum(r["task_hrs"] for r in ok) or 1
         cur = saved.get(mid, {})
         current = None
         if cur.get("task"):
@@ -1263,12 +1271,18 @@ def slayer_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra
             current = {"enemy": cur["task"], "name": f["name"] if f else cur["task"], "progress": cur["progress"],
                        "length": cur["length"], "left": left,
                        "hrs_left": left / f["kills_hr"] if f and f["kills_hr"] else None,
-                       "coins_left": coins * left, "danger": f["danger"] if f else "?"}
+                       "coins_left": coins * left, "danger": f["danger"] if f else "?",
+                       "row": next((r for r in rows + blocked_rows if r["enemy"] == cur["task"]), None)}
         masters.append({"master": mid, "name": display(m), "unlocked": unlocked, "rows": rows,
                         "task_len": (lo_len, hi_len), "current": current,
                         "avg_task_hrs": sum(r["task_hrs"] or 0 for r in rows) / n,
                         "avg_coins_task": sum(r["coins_per_task"] for r in rows) / n,
-                        "avg_slayer_xp_hr": sum(r["slayer_xp_hr"] for r in rows) / n,
+                        "avg_slayer_xp_hr": sum(r["slayer_xp_hr"] * r["task_hrs"] for r in ok) / ok_t,
+                        "avg_coins_hr": sum(r["coins_per_task"] for r in ok) / ok_t,
+                        "blocked_rows": blocked_rows, "block_slots": len(m.get("BlockSlots") or []),
+                        "block_slots_open": slots_open,
+                        "block_cost": (m.get("BlockCost") or {}).get("Quantity", 0),
+                        "extend_cost": (m.get("ExtensionCost") or {}).get("Quantity", 0),
                         "risky": sum(1 for r in rows if r["danger"] == "Too risky"),
                         "reroll_cost": (m.get("RerollCost") or {}).get("Quantity", 0)})
     return masters
