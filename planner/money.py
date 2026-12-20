@@ -106,8 +106,8 @@ def skill_rows(gd, rates, sources, profile=None, can_do_only=True, use_bank=Fals
             notes.append("uses ingredients from your bank")
         for item, per_hr in used_up_tools(gd, raws.get(r["action_id"]) or {}, r):
             name = (gd.items.get(item) or {}).get("name", item)
-            price = min((shop_gp_each(s) for s in sources.get(item, []) if shop_gp_each(s) is not None),
-                        default=None)
+            price = min((shop_gp_each(s) for s in sources.get(item, [])
+                         if shop_gp_each(s) is not None and s["can_do"]), default=None)
             if price is not None:
                 gp -= per_hr * price
                 notes.append(f"buys ~{per_hr:,.0f} {name}/hr from the shop")

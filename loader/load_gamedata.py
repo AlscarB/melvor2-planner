@@ -362,6 +362,11 @@ def main(extract_path: str):
     for o in objects.get("FarmingPlot", []):
         combat.append(("FarmingPlot", o["Id"], item_name(o.get("DisplayName")) if o.get("DisplayName") else o["Id"],
                        json.dumps({k: o.get(k) for k in ("Category", "Costs", "Requirements")})))
+    # Shop purchase requirements (Mastery Guild ranks, levels, earlier purchases...)
+    # so the planner only offers shop items you're allowed to buy
+    for sp in objects.get("ShopPurchase", []):
+        if sp.get("Requirements"):
+            combat.append(("ShopReqs", sp["Id"], sp.get("DisplayName") or sp["Id"], json.dumps(sp["Requirements"])))
     # Items you can bury for Prayer points (bones, ashes, Magic Dust)
     for it in objects.get("Item", []):
         bury = (it.get("Capabilities") or {}).get("MelvorBase:Bury") or {}

@@ -63,7 +63,8 @@ def options(rates, gd, sources, include):
         hrs = r["cycle_ms"] / MS_HR
         prices = {}
         for item, _q in r["inputs"]:
-            p = min((shop_gp_each(s) for s in sources.get(item, []) if s["kind"] == "shop"
+            # Only shop items you're allowed to buy (guild rank etc.)
+            p = min((shop_gp_each(s) for s in sources.get(item, []) if s["kind"] == "shop" and s["can_do"]
                      and shop_gp_each(s) is not None), default=None)
             if p is not None:
                 prices[item] = p

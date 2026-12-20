@@ -168,7 +168,9 @@ def all_sources(gd, rates, shop_rows=(), quest_rows=(), enemy_rows=None, dungeon
         add(s["item_id"], {
             "kind": "shop", "key": f"shop:{s['purchase_id']}", "name": s["name"],
             "detail": s["cost_text"], "per_hr": None, "chance": None,
-            "can_do": s.get("can_afford", True), "needs": "" if s.get("can_afford", True) else "Can't afford",
+            "can_do": s.get("can_afford", True) and s.get("allowed", True),
+            "needs": s.get("locked_by") if not s.get("allowed", True)
+            else ("" if s.get("can_afford", True) else "Can't afford"),
             "xp_hr": None, "gp_hr": None,
             "per_cycle": s["qty"], "cycle_ms": 0, "inputs": s["item_costs"], "coins": -s["gp_cost"],
             "xp": {}, "timer": False, "limit": s.get("buy_limit"), "icon": (s["name"], None),
@@ -336,7 +338,9 @@ def shop_rows(provides, costs, gd, profile=None):
     """provides: [{purchase_id, name, buy_limit, item_id, qty}]
     costs:    [{purchase_id, cost_id, is_currency, qty}]
     Adds the cost as text, the items it costs (for the chain builder),
-    the GP part, and whether you can afford one right now."""
+    the GP part, whether you can afford one right now, and whether you've
+    met its requirements (e.g. Basic Snares need the Skilled Hunter guild rank)."""
+    from planner.bonus_engine import check_requirements
     by_pid = {}
     for c in costs:
         by_pid.setdefault(c["purchase_id"], []).append(c)
@@ -359,6 +363,12 @@ def shop_rows(provides, costs, gd, profile=None):
                 if profile and bank.get(c["cost_id"], 0) < c["qty"]:
                     afford = False
             parts.append(f"{c['qty']:,} {name}")
+        reqs = (gd.combat.get("ShopReqs") or {}).get(p["purchase_id"])
+        allowed, why = True, []
+        if reqs and profile:
+            status, why = check_requirements({"raw": {"Requirements": reqs}}, profile, gd, short=True)
+            allowed = status == "ok"
         out.append({**p, "cost_text": "Costs " + ", ".join(parts) if parts else "Free",
-                    "item_costs": item_costs, "gp_cost": gp_cost, "can_afford": afford})
+                    "item_costs": item_costs, "gp_cost": gp_cost, "can_afford": afford,
+                    "allowed": allowed, "locked_by": ", ".join(why)})
     return out
