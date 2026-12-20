@@ -61,6 +61,7 @@ extract your own copy (steps below).
 | A page per skill (own web address, e.g. /fishing) with a game-style header, time to next level and a Level to box; Skill rates became All skills; roomier skill list with levels on the right | Done (batch 14) |
 | Prayer page: best ways to get Prayer points (enemies, Thieving, Hunting, blessed logs), your bank cheapest-first, how long your points last (net of the enemy's drops) and Prayer XP per hour / per point | Done (batch 15) |
 | Levelling path page: the order to train skills for the most levels per hour (greedy with a look-ahead for unlocks), counting time to gather ingredients, three goal types, optional combat skills, background Farming/Ranch levels and key unlocks | Done (batch 16) |
+| AFK plan on the Levelling path page: sessions you set and leave (one action each, capped at the offline limit), picked with a two-session look-ahead so gather → process chains form, with a plain-English "why" per session | Done (batch 17) |
 | Website (Streamlit): rates, action detail, item sources, Astrology advisor | Done (batch 3) |
 
 ## Setup (Windows, PowerShell)
