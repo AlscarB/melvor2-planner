@@ -614,7 +614,145 @@ def food_plan(cd, profile, taken_hr, mods=()):
         return None
     best["per_hr"] = taken_hr / best["heal"]
     best["lasts_hr"] = best["have"] / best["per_hr"] if best["per_hr"] else None
+    # what that food would sell for: the GP you give up by eating it
+    best["gp_hr"] = best["per_hr"] * (cd.gd.items.get(best["food"]) or {}).get("sell_gp", 0)
     return best
+
+
+# =====================================================================
+# Supplies: ammo and runes used up per hour
+# =====================================================================
+#
+# From the game code:
+#   Ranged (PlayerComponent.OnAttack): every attack uses 1 ammo of the type the
+#     weapon needs, unless a roll against AmmoPreservationChance saves it.
+#     Misses use ammo too. Boomerangs are thrown: the weapon is its own ammo.
+#   Magic (MagicSpellsComponent.TryConsumeAttackRuneCosts): every cast uses the
+#     spell's RuneCosts, unless ONE roll against RunePreservationChance saves
+#     the whole cast. Staves and wands lower a rune's cost with FlatRuneCost,
+#     but never below 1 (MagicSpellStats.ModifyRuneCosts).
+# Saving chances come from gear, the toolbelt (Gold Quiver, potions) and
+# your other bonuses (profile_mods keeps them).
+
+def _supply_total(mods, stat, ammo_type="", spell="", element="", rune=""):
+    """Sum a saving / rune-cost bonus whose context matches this ammo, spell,
+    element or rune. A bonus for a different one doesn't count."""
+    want = {"AmmoType": ammo_type, "Spell": spell, "Element": element, "Rune": rune}
+    t = 0.0
+    for m in mods:
+        if m["stat"] != stat:
+            continue
+        if all(k in want and want[k] == v for k, v in m["ctx"].items()):
+            t += m["value"]
+    return t
+
+
+def ammo_item(cd, loadout):
+    """(item it uses up, ammo type) for a ranged weapon, else (None, "").
+    The item is None if nothing that fits is equipped."""
+    w = cd.items.get(loadout.get("Weapon"))
+    need = strip(weapon_of(w).get("RequiredAmmoType") or "") if w else ""
+    if not need:
+        return None, ""
+    a = loadout.get("Ammo")
+    if a in cd.items and strip(equipment_of(cd.items[a]).get("AmmoType") or "") == need:
+        return a, need
+    if strip(equipment_of(w).get("AmmoType") or "") == need:
+        return loadout["Weapon"], need                 # thrown (boomerangs)
+    return None, need
+
+
+def rune_costs(cd, spell, mods):
+    """{rune id: runes per cast} after staff/wand discounts (min 1 each)."""
+    sp = cd.spells[spell]
+    el = strip(sp.get("Element") or "")
+    out = {}
+    for rc in sp.get("RuneCosts") or []:
+        rid = strip(rc["Item"])
+        cut = _supply_total(mods, "FlatRuneCost", spell=spell, element=el, rune=rid)
+        out[rid] = max(1, rc["Quantity"] + int(cut))
+    return out
+
+
+def supplies(cd, profile, loadout, spell, mods, attacks_hr):
+    """What this setup uses up besides food, per hour.
+    Returns a list of {item, kind, per_attack, save, per_hr, have, lasts_hr,
+    gp_hr}. mods = the Fighter's mods (gear + your other bonuses)."""
+    bank = (profile or {}).get("bank") or {}
+    rows = []
+
+    def row(item, kind, per_attack, save):
+        per_hr = attacks_hr * per_attack * (1 - save)
+        have = bank.get(item, 0) if item else 0
+        # worn ammo (in the Ammo slot) isn't in the bank: count the stack you're wearing too
+        for slot in ("Ammo", "Weapon"):
+            eq = ((profile or {}).get("equipment") or {}).get(slot) or {}
+            if item and eq.get("item") == item:
+                have += max(0, eq.get("qty", 0) or 0)
+        rows.append({"item": item, "kind": kind, "per_attack": per_attack, "save": save, "per_hr": per_hr,
+                     "have": have, "lasts_hr": have / per_hr if per_hr else None,
+                     "gp_hr": per_hr * ((cd.gd.items.get(item) or {}).get("sell_gp", 0) if item else 0)})
+
+    item, need = ammo_item(cd, loadout)
+    if need:
+        save = min(1.0, max(0.0, _supply_total(mods, "AmmoPreservationChance", ammo_type=need)))
+        row(item, "Ammo", 1, save)
+    if spell and spell in cd.spells:
+        el = strip(cd.spells[spell].get("Element") or "")
+        save = min(1.0, max(0.0, _supply_total(mods, "RunePreservationChance", spell=spell, element=el)))
+        for rid, q in rune_costs(cd, spell, mods).items():
+            row(rid, "Rune", q, save)
+    return rows
+
+
+def supply_summary(rows):
+    """(GP per hour, hours until the first one runs out or None)."""
+    gp = sum(r["gp_hr"] for r in rows)
+    lasts = [r["lasts_hr"] for r in rows if r["lasts_hr"] is not None]
+    return gp, (min(lasts) if lasts else None)
+
+
+def average_fight(cd, profile, loadout, stance, spell, prayers, extra_mods, xp_mods, enemy_ids):
+    """Fight each enemy in enemy_ids with this setup and average the results.
+    Returns {xp_hr, kills_hr, attacks_hr, taken_hr, supplies, supply_gp_hr,
+    supply_lasts_hr} or None if none of them can be fought."""
+    levels = player_levels(profile)
+    tasks = task_enemies(profile)
+    tot = {"xp_hr": 0.0, "kills_hr": 0.0, "attacks_hr": 0.0, "taken_hr": 0.0}
+    mods_seen, n = None, 0
+    for eid in enemy_ids:
+        areas = cd.enemy_areas.get(eid) or []
+        if not areas:
+            continue
+        area = areas[0]
+        pl, _ = build_player(cd, levels, loadout, stance, spell, prayers, extra_mods,
+                             cd.areas[area].get("Darkness") or 0, where_for(cd, area, eid in tasks))
+        en, est = build_enemy(cd, eid)
+        r = fight(cd, pl, en, est, xp_mods=xp_mods)
+        tot["xp_hr"] += r["combat_xp_hr"]
+        for k in ("kills_hr", "attacks_hr", "taken_hr"):
+            tot[k] += r[k]
+        mods_seen, n = pl.mods, n + 1
+    if not n:
+        return None
+    out = {k: v / n for k, v in tot.items()}
+    out["supplies"] = supplies(cd, profile, loadout, spell, mods_seen, out["attacks_hr"])
+    out["supply_gp_hr"], out["supply_lasts_hr"] = supply_summary(out["supplies"])
+    return out
+
+
+def spell_table(cd, gd, profile, loadout, stance, prayers=(), extra_mods=(), xp_mods=None, enemy_ids=()):
+    """Every spell you can cast with this weapon, fought against enemy_ids
+    (averaged): XP/hr, kills/hr, runes per hour, what they'd sell for, and
+    how long your runes last. Sorted by XP/hr."""
+    out = []
+    for sp in spells_for(cd, loadout.get("Weapon"), profile):
+        a = average_fight(cd, profile, loadout, stance, sp, prayers, extra_mods, xp_mods, enemy_ids)
+        if a:
+            out.append({"spell": sp, "name": display(cd.spells[sp]),
+                        "element": strip(cd.spells[sp].get("Element") or ""), **a})
+    out.sort(key=lambda r: -r["xp_hr"])
+    return out
 
 
 def loot_per_kill(cd, gd, enemy_id):
@@ -656,7 +794,8 @@ def profile_mods(gd, profile, rank_overrides=None):
             continue                                   # gear is handled by the loadout itself
         if b["condition_json"] and strip(b["condition_json"].get("Type") or "") not in COND_TYPES:
             continue                                   # a condition we can't check: leave it out
-        if b["stats_type"] in ("Character", "Target"):
+        # Character/Target change the fight; AmmoConsumption/MagicSpell change what you use up
+        if b["stats_type"] in ("Character", "Target", "AmmoConsumption", "MagicSpell"):
             ctx = {k: v for k, v in (b["ctx_json"] or {}).items() if isinstance(v, str)}
             mods.append({"stat": b["stat_name"], "type": b["stats_type"], "value": b["value"] * mult,
                          "ctx": ctx, "source": label, "cond": b["condition_json"]})
@@ -816,7 +955,9 @@ def optimise(cd, profile, style, enemy_ids, goal="xp", prayers=(), extra_mods=()
         wcap, weq = weapon_of(cd.items[weapon]), equipment_of(cd.items[weapon])
         blocked = {strip(x) for x in weq.get("OccupiesSlots") or []}
         ammo_opts = [None]
-        if wcap.get("RequiredAmmoType"):
+        if wcap.get("RequiredAmmoType") and strip(weq.get("AmmoType") or "") == strip(wcap["RequiredAmmoType"]):
+            pass                                           # thrown weapon (boomerangs): it's its own ammo
+        elif wcap.get("RequiredAmmoType"):
             need = strip(wcap["RequiredAmmoType"])
             ammo_opts = [a for a in by_type.get("Ammo", []) if strip(equipment_of(cd.items[a]).get("AmmoType")) == need]
             if not ammo_opts:
@@ -953,6 +1094,8 @@ def enemy_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra_
         en, est = build_enemy(cd, eid)
         r = fight(cd, pl, en, est, xp_mods=xp_mods)
         r["on_task"] = here["on_task"]
+        r["supplies"] = supplies(cd, profile, loadout, spell, pl.mods, r["attacks_hr"])
+        r["supply_gp_hr"], r["supply_lasts_hr"] = supply_summary(r["supplies"])
         items, coins, value = loot_per_kill(cd, gd, eid)
         specials = [strip(a["Attack"]) for a in e.get("Attacks") or []]
         rows.append({**r, "enemy": eid, "name": display(e), "area": display(cd.areas[area]),

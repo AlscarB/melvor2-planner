@@ -13,6 +13,16 @@ game version in the title (e.g. "Game data: 0.11.9-alpha.6") and the page
 links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
+## 2026-12-21
+### New: Ammo and rune costs for Ranged and Magic
+- Best enemies shows the ammo or runes you use per hour, how long your bank supply lasts, and Net GP/hr (loot minus ammo, runes and food)
+- Counts every saving chance from the game: gear, Gold Quiver, potions and Astrology, plus staff and wand rune discounts
+- Compare spells: every spell you can cast with XP/hr, runes per hour and how long your runes last
+- The gear optimiser shows what its pick uses up and how long that lasts
+
+### Fixed: Boomerangs in the gear optimiser
+- Thrown weapons are their own ammo, so the optimiser now tries them instead of skipping them
+
 ## 2026-12-20
 ### New: Progress
 - The game's Completion Log worked out from your save: the overall % and all six categories, with the same totals as the game

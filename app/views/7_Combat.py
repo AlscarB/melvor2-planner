@@ -66,6 +66,47 @@ def describe(loadout, stance, spell, prayers=()):
             "Protection": pl.protection, "Light": int(cb.total(pl.mods, "FlatLight", cb.Situation()))}
 
 
+def hrs_text(h):
+    """1.5 -> '1h 30m', 0.2 -> '12m', None -> '-'."""
+    if h is None:
+        return "-"
+    if h >= 48:
+        return f"{h / 24:.0f} days"
+    m = int(round(h * 60))
+    return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
+
+
+def uses_text(sup):
+    """'775 Stone Arrows' / '1,715 Air Rune + 857 Chaos Rune' per hour."""
+    return " + ".join(f"{r['per_hr']:,.0f} {item_name(r['item']) if r['item'] else 'ammo (none equipped)'}"
+                      for r in sup) or "-"
+
+
+def net_gp(r, food):
+    """Loot GP/hr minus ammo/runes and food at sell price."""
+    food_gp = (r["taken_hr"] / food["heal"]) * (gd.items.get(food["food"]) or {}).get("sell_gp", 0) if food else 0
+    return r["gp_hr"] - r.get("supply_gp_hr", 0) - food_gp
+
+
+def supplies_block(sup, key):
+    """Table of what a setup uses up, with a button to see how to get more
+    of whatever runs out first."""
+    if not sup:
+        return
+    st.dataframe(pd.DataFrame([{
+        "Uses": item_name(x["item"]) if x["item"] else "No ammo equipped",
+        "Per attack": x["per_attack"], "Saved": f"{x['save']:.0%}",
+        "Per hour": round(x["per_hr"]), "You have": x["have"], "Lasts": hrs_text(x["lasts_hr"]),
+        "GP/hr (sell value)": round(x["gp_hr"])} for x in sup]), hide_index=True, width="stretch",
+        column_config={c: st.column_config.NumberColumn(format="localized")
+                       for c in ("Per hour", "You have", "GP/hr (sell value)")})
+    first = min((x for x in sup if x["item"]), key=lambda x: x["lasts_hr"] if x["lasts_hr"] is not None else 1e9,
+                default=None)
+    if first and st.button(f"How to get more {item_name(first['item'])}", key=f"more_{key}"):
+        st.session_state["source_item"] = first["item"]
+        st.switch_page("views/3_Item_finder.py")
+
+
 tab_gear, tab_enemies, tab_prayers, tab_slayer, tab_dungeons = st.tabs(
     ["1. Gear optimiser", "2. Best enemies", "3. Prayers", "4. Slayer", "5. Dungeons"])
 
@@ -149,6 +190,14 @@ with tab_gear:
                                               best["targets"], train=best.get("train"))
                 st.metric(f"{best.get('train') or 'Combat'} XP/hr vs targets", f"{s_new:,.0f}")
                 st.metric("Damage taken/hr", f"{t_new:,.0f}")
+            if style in ("Ranged", "Magic"):
+                a_new = cb.average_fight(cd, prof, lo, best["stance"], best["spell"], (), mods, xp_mods, best["targets"])
+                if a_new and a_new["supplies"]:
+                    st.markdown(f"**Uses up:** {uses_text(a_new['supplies'])} per hour · "
+                                f"**lasts** {hrs_text(a_new['supply_lasts_hr'])} · "
+                                f"**costs** {a_new['supply_gp_hr']:,.0f} GP/hr at sell price")
+                    with st.expander("Details"):
+                        supplies_block(a_new["supplies"], "gear")
             if st.button("Use this gear on the other tabs"):
                 st.session_state["combat_setup"] = {"loadout": lo, "stance": best["stance"], "spell": best["spell"]}
                 st.success("Done. The Best enemies and Prayers tabs now use this gear.")
@@ -198,24 +247,32 @@ with tab_enemies:
     else:
         lo, stance, spell, prayers = chosen
         f1, f2, f3 = st.columns(3)
-        rank = f1.radio("Rank by", ["Combat XP/hr", "GP/hr"], horizontal=True)
+        rank = f1.radio("Rank by", ["Combat XP/hr", "GP/hr", "Net GP/hr"], horizontal=True,
+                        help="Net GP/hr = loot minus the ammo, runes and food you use, at their sell price.")
         hide_risky = f2.toggle("Hide 'Too risky'", value=True)
         only_open = f3.toggle("Only areas I can enter", value=prof is not None, disabled=prof is None)
         rows = cb.enemy_table(cd, gd, prof, lo, stance, spell, prayers, mods, xp_mods, only_open)
         if hide_risky:
             rows = [r for r in rows if r["danger"] != "Too risky"]
-        rows.sort(key=lambda r: -(r["combat_xp_hr"] if rank.startswith("Combat") else r["gp_hr"]))
+        best_food = cb.food_plan(cd, prof, 1.0, mods)              # just to know which food you'd eat
+        for r in rows:
+            r["net_gp_hr"] = net_gp(r, best_food)
+        rows.sort(key=lambda r: -(r["combat_xp_hr"] if rank.startswith("Combat")
+                                  else r["net_gp_hr"] if rank.startswith("Net") else r["gp_hr"]))
+        uses_supplies = any(r["supplies"] for r in rows)
         if not rows:
             st.warning("Nothing matches those filters.")
         else:
-            best_food = cb.food_plan(cd, prof, 1.0, mods)          # just to know which food you'd eat
             table = pd.DataFrame([{
                 "Enemy": r["name"] + (" †" if r["unmodelled_effects"] else "") + (" 🎯" if r.get("on_task") else ""),
                 "Area": r["area"], "HP": r["hp"],
                 "Hit %": round(r["hit_chance"] * 100), "Kills/hr": round(r["kills_hr"]),
                 "Combat XP/hr": round(r["combat_xp_hr"]),
                 "HP XP/hr": round(r["xp_hr"].get("Hitpoints", 0)),
-                "GP/hr": round(r["gp_hr"]), "Danger": r["danger"],
+                "GP/hr": round(r["gp_hr"]), "Net GP/hr": round(r["net_gp_hr"]),
+                **({"Uses/hr": uses_text(r["supplies"]), "Supplies last": hrs_text(r["supply_lasts_hr"])}
+                   if uses_supplies else {}),
+                "Danger": r["danger"],
                 "Its max hit": f"{r['enemy_max_hit']} / {r['player_max_hp']}",
                 "Taken/hr": round(r["taken_hr"]),
                 "Food/hr": round(r["taken_hr"] / best_food["heal"], 1) if best_food else None,
@@ -229,6 +286,12 @@ with tab_enemies:
                              "HP XP/hr": st.column_config.NumberColumn(format="localized"),
                              "GP/hr": st.column_config.NumberColumn(format="localized",
                                                                     help="Coins + every drop at bank sell price, on average."),
+                             "Net GP/hr": st.column_config.NumberColumn(
+                                 format="localized", help="GP/hr minus ammo, runes and food at their sell price."),
+                             "Uses/hr": st.column_config.TextColumn(
+                                 help="Ammo or runes used per hour, after your saving chance."),
+                             "Supplies last": st.column_config.TextColumn(
+                                 help="Until the first of your ammo or runes runs out, from your bank."),
                              "Its max hit": st.column_config.TextColumn(
                                  help="Its biggest turn on you (all hits of its strongest attack landing at max, "
                                       "after your resistance) / your max HP"),
@@ -275,6 +338,26 @@ with tab_enemies:
                 last = f"{plan['lasts_hr']:.1f} hrs" if plan["lasts_hr"] else "-"
                 st.caption(f"Food: about {plan['per_hr']:.1f} {item_name(plan['food'])}/hr "
                            f"(heals {plan['heal']}). Your {plan['have']:,} last about {last}.")
+            if r["supplies"]:
+                st.markdown(f"**What {r['name']} uses up** with this setup")
+                supplies_block(r["supplies"], "enemy")
+
+            # Magic: how every spell you can cast compares against your top enemies
+            if spell:
+                top = [x["enemy"] for x in rows[:5]]
+                with st.expander("🔮 Compare spells (against the top 5 enemies above)"):
+                    sp_rows = cb.spell_table(cd, gd, prof, lo, stance, prayers, mods, xp_mods, top)
+                    st.dataframe(pd.DataFrame([{
+                        "Spell": x["name"] + (" ✓" if x["spell"] == spell else ""), "Element": x["element"],
+                        "Combat XP/hr": round(x["xp_hr"]), "Kills/hr": round(x["kills_hr"]),
+                        "Runes/hr": uses_text(x["supplies"]), "Rune GP/hr": round(x["supply_gp_hr"]),
+                        "Runes last": hrs_text(x["supply_lasts_hr"])} for x in sp_rows]),
+                        hide_index=True, width="stretch",
+                        column_config={"Combat XP/hr": st.column_config.NumberColumn(format="localized"),
+                                       "Rune GP/hr": st.column_config.NumberColumn(format="localized")})
+                    st.caption("✓ = the spell picked above. Rune costs include your staff or wand's discount "
+                               "(never below 1 per rune) and your rune saving chance. Pick a spell in the Spell box "
+                               "to use it everywhere on this page.")
 
 # =====================================================================
 # 3. Prayers
