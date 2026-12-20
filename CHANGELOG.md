@@ -14,6 +14,13 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-21
+### New: Combat Mastery Guild progress
+- Best enemies can rank by Guild pts/hr: how fast a fight completes your unfinished Attack, Strength, Defence, Ranged, Magic, Hitpoints, Prayer and Slayer guild tasks
+- Each enemy shows the guild task it finishes next, and every task it moves with your saved progress
+- Closest combat guild tasks: the quickest task to finish and which enemy to fight for it
+- Slayer enemy lists show Guild pts/hr too (on-task tasks count there)
+- Guild task names now say which stance they need (e.g. "in Block stance")
+
 ### New: Gear optimiser goals
 - Balanced (the default): most XP over your whole session, so it won't pick arrows or runes that run out in minutes
 - Most profit, Best AFK (most XP from one offline run, up to 24h), plus the old Most XP and Least damage taken

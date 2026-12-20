@@ -206,11 +206,17 @@ def _cond(d):
         if t == "EnemyCombatLevelCondition":
             lo, hi = cd.get("MinCombatLevel"), cd.get("MaxCombatLevel")
             bits.append(f"enemies level {lo}+" if not hi else f"enemies level {lo}-{hi}")
+        elif t == "CharacterUsingStance":
+            bits.append(f"in {strip(cd.get('Stance'))} stance")
+        elif t == "FightingSlayerTask":
+            bits.append("on a Slayer task")
         elif t == "CharacterUsingCombatStyle":
             # the condition sits on the enemy or the player
             who = (cd.get("Component") or {}).get("Component")
             bits.append(f"enemies using {strip(cd.get('Style'))}" if who == "Enemy"
                         else f"using {strip(cd.get('Style'))}")
+    if d.get("PlayerStance"):
+        bits.insert(0, f"in {strip(d['PlayerStance'])} stance")
     if d.get("PlayerCombatStyle"):
         bits.insert(0, f"as {strip(d['PlayerCombatStyle'])}")
     return f" ({', '.join(bits)})" if bits else ""

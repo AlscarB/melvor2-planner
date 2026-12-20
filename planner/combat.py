@@ -575,6 +575,8 @@ def fight(cd, player, enemy, enemy_stances, spawn_ms=SPAWN_MS, xp_mods=None):
             "xp_hr": xp, "combat_xp_hr": sum(v for k, v in xp.items() if k != "Hitpoints"),
             "taken_hr": taken_hr, "enemy_max_hit": worst_max, "enemy_hit_chance": e_hit_avg,
             "player_max_hp": player.max_hp, "attacks_hr": attacks * kills_hr,
+            # its attacks on you per hour (only while it's alive), for evade tasks
+            "enemy_attacks_hr": kill_ms / enemy.interval * kills_hr if enemy.interval else 0,
             "unmodelled_effects": enemy_side["unmodelled"], "dot_hr": enemy_side["dot_per_turn"] / enemy.interval
             * kill_ms * kills_hr, "stun_share": stun_rate}
 
@@ -1160,14 +1162,18 @@ def where_for(cd, area, on_task):
 
 
 def enemy_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra_mods=(), xp_mods=None,
-                only_open=True, on_task=None):
+                only_open=True, on_task=None, guild=True):
     """Every enemy in a combat area (dungeons come later), fought with this
     setup: kill speed, XP/hr, GP/hr from loot, and how dangerous it is.
     on_task: None = your current Slayer tasks count as on task (from the
     save); "all" = every enemy counts as on task (the Slayer tab)."""
     from planner.bonus_engine import condition_met
+    from planner import combat_guild as cg
     levels = player_levels(profile)
     tasks = task_enemies(profile)
+    # Unfinished combat Mastery Guild tasks: each row gets guild points/hr
+    g_tasks = cg.open_tasks(gd, profile) if (guild and profile) else []
+    has_food = any(f in ((profile or {}).get("bank") or {}) for f in cd.gd.combat.get("Food", {}))
     rows = []
     for eid, e in cd.enemies.items():
         areas = cd.enemy_areas.get(eid)
@@ -1186,6 +1192,9 @@ def enemy_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra_
         en, est = build_enemy(cd, eid)
         r = fight(cd, pl, en, est, xp_mods=xp_mods)
         r["on_task"] = here["on_task"]
+        r["guild"] = cg.guild_progress(g_tasks, cg.fight_context(
+            cd, eid, pl.style, pl.stance, here["on_task"], en, prayers, r["attacks_hr"], has_food), r) \
+            if g_tasks else {"points_hr": 0.0, "by_skill": {}, "next": None, "count": 0, "tasks": []}
         r["supplies"] = supplies(cd, profile, loadout, spell, pl.mods, r["attacks_hr"])
         r["supply_gp_hr"], r["supply_lasts_hr"] = supply_summary(r["supplies"])
         items, coins, value = loot_per_kill(cd, gd, eid)

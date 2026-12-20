@@ -13,7 +13,8 @@ import streamlit as st
 from common import (setup_page, sidebar_status, game_data, profile, rank_overrides, icon, item_name, gp,
                     need_save_note, COMBAT_STYLE)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
-from planner import combat as cb
+from planner import combat as cb, combat_guild as cg
+from planner.progress import task_text
 
 setup_page("Combat", "⚔️")
 gd, _ = game_data()
@@ -307,8 +308,10 @@ with tab_enemies:
     else:
         lo, stance, spell, prayers = chosen
         f1, f2, f3 = st.columns(3)
-        rank = f1.radio("Rank by", ["Combat XP/hr", "GP/hr", "Net GP/hr"], horizontal=True,
-                        help="Net GP/hr = loot minus the ammo, runes and food you use, at their sell price.")
+        rank = f1.radio("Rank by", ["Combat XP/hr", "GP/hr", "Net GP/hr", "Guild pts/hr"], horizontal=True,
+                        help="Net GP/hr = loot minus the ammo, runes and food you use, at their sell price. "
+                             "Guild pts/hr = how fast this fight completes your unfinished combat Mastery Guild "
+                             "tasks (Attack, Strength, Defence, Ranged, Magic, Hitpoints, Prayer, Slayer).")
         hide_risky = f2.toggle("Hide 'Too risky'", value=True)
         only_open = f3.toggle("Only areas I can enter", value=prof is not None, disabled=prof is None)
         rows = cb.enemy_table(cd, gd, prof, lo, stance, spell, prayers, mods, xp_mods, only_open)
@@ -318,7 +321,8 @@ with tab_enemies:
         for r in rows:
             r["net_gp_hr"] = net_gp(r, best_food)
         rows.sort(key=lambda r: -(r["combat_xp_hr"] if rank.startswith("Combat")
-                                  else r["net_gp_hr"] if rank.startswith("Net") else r["gp_hr"]))
+                                  else r["net_gp_hr"] if rank.startswith("Net")
+                                  else r["guild"]["points_hr"] if rank.startswith("Guild") else r["gp_hr"]))
         uses_supplies = any(r["supplies"] for r in rows)
         if not rows:
             st.warning("Nothing matches those filters.")
@@ -332,6 +336,10 @@ with tab_enemies:
                 "GP/hr": round(r["gp_hr"]), "Net GP/hr": round(r["net_gp_hr"]),
                 **({"Uses/hr": uses_text(r["supplies"]), "Supplies last": hrs_text(r["supply_lasts_hr"])}
                    if uses_supplies else {}),
+                **({"Guild pts/hr": round(r["guild"]["points_hr"], 1),
+                    "Next guild task": (f"{r['guild']['next']['skill']}: {task_text(gd, r['guild']['next']['task'])}"
+                                        f" ({hrs_text(r['guild']['next']['hrs'])})") if r["guild"]["next"] else "-"}
+                   if prof else {}),
                 "Danger": r["danger"],
                 "Its max hit": f"{r['enemy_max_hit']} / {r['player_max_hp']}",
                 "Taken/hr": round(r["taken_hr"]),
@@ -346,6 +354,12 @@ with tab_enemies:
                              "HP XP/hr": st.column_config.NumberColumn(format="localized"),
                              "GP/hr": st.column_config.NumberColumn(format="localized",
                                                                     help="Coins + every drop at bank sell price, on average."),
+                             "Guild pts/hr": st.column_config.NumberColumn(
+                                 format="%.1f", help="Combat Mastery Guild points per hour from this fight: each "
+                                                     "matching unfinished task's points x its progress per hour / "
+                                                     "its size. Depends on your stance and style."),
+                             "Next guild task": st.column_config.TextColumn(
+                                 width="large", help="The task this fight finishes soonest, from your saved progress."),
                              "Net GP/hr": st.column_config.NumberColumn(
                                  format="localized", help="GP/hr minus ammo, runes and food at their sell price."),
                              "Uses/hr": st.column_config.TextColumn(
@@ -371,6 +385,24 @@ with tab_enemies:
                        "'while on task' gear bonuses count against it. Combat XP/hr goes "
                        + ", ".join(f"{v / tot:.0%} to {k}" for k, v in split.items())
                        + " with this stance; Hitpoints XP is shown on its own. Includes the 3 s wait between enemies.")
+            if prof:
+                close = cg.closest_tasks([x for x in rows if x["danger"] != "Too risky"])
+                with st.expander("🏛️ Closest combat Mastery Guild tasks (with this gear and stance)"):
+                    if close:
+                        st.dataframe(pd.DataFrame([{
+                            "Guild": t["skill"], "Task": task_text(gd, t["task"]), "Points": t["points"],
+                            "Done": t["done"] * 100, "Fight": t["enemy"], "Area": t["area"],
+                            "Finishes in": hrs_text(t["hrs"])} for t in close]),
+                            hide_index=True, width="stretch",
+                            column_config={"Done": st.column_config.ProgressColumn(format="%.0f%%", min_value=0,
+                                                                                    max_value=100)})
+                        st.caption("Many tasks need a certain stance (e.g. Block for Defence) or style, so "
+                                   "switching stance above changes this list. One-off tasks (equip an item) and "
+                                   "effect tasks (bleed, stun, ward, lifesteal) aren't counted.")
+                    else:
+                        st.caption("None of the enemies shown move an unfinished combat guild task with this "
+                                   "stance. Try another stance or style.")
+
             # Drops for one enemy
             pick = st.selectbox("Drops for", [r["name"] for r in rows])
             r = next(x for x in rows if x["name"] == pick)
@@ -401,6 +433,16 @@ with tab_enemies:
             if r["supplies"]:
                 st.markdown(f"**What {r['name']} uses up** with this setup")
                 supplies_block(r["supplies"], "enemy")
+
+            if r["guild"]["tasks"]:
+                with st.expander(f"🏛️ Mastery Guild tasks {r['name']} moves ({r['guild']['count']}, "
+                                 f"{r['guild']['points_hr']:.1f} pts/hr)"):
+                    st.dataframe(pd.DataFrame([{
+                        "Guild": t["skill"], "Task": task_text(gd, t["task"]), "Points": t["points"],
+                        "Done": t["done"] * 100, "Finishes in": hrs_text(t["hrs"])} for t in r["guild"]["tasks"]]),
+                        hide_index=True, width="stretch",
+                        column_config={"Done": st.column_config.ProgressColumn(format="%.0f%%", min_value=0,
+                                                                                max_value=100)})
 
             # Magic: how every spell you can cast compares against your top enemies
             if spell:
@@ -501,6 +543,7 @@ with tab_slayer:
             "Enemy": r["name"], "Area": r["area"], "HP": r["hp"], "Kills/hr": round(r["kills_hr"]),
             "Slayer XP/hr": round(r["slayer_xp_hr"]), "Coins/hr": round(r["coins_hr"]),
             "Combat XP/hr": round(r["combat_xp_hr"]), "GP/hr": round(r["gp_hr"]),
+            "Guild pts/hr": round(r["guild"]["points_hr"], 1),
             "Avg task": (f"{r['task_hrs'] * 60:.0f} min" if r["task_hrs"] is not None and r["task_hrs"] < 1
                          else f"{r['task_hrs']:.1f} hrs" if r["task_hrs"] is not None else "-"),
             "Danger": r["danger"]} for r in sorted(m["rows"], key=lambda r: -r["slayer_xp_hr"])]),
