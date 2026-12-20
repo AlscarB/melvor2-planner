@@ -376,6 +376,22 @@ def main(extract_path: str):
     for sp in objects.get("ShopPurchase", []):
         if sp.get("Requirements"):
             combat.append(("ShopReqs", sp["Id"], sp.get("DisplayName") or sp["Id"], json.dumps(sp["Requirements"])))
+    # Pets: which skill's XP rolls for each, and the chance scale
+    # (chance per XP gain = XP gained / ScaleFactor; Entities/Pet trigger ChancePerExperience)
+    for pet in objects.get("Pet", []):
+        trig = pet.get("Trigger") or {}
+        data = trig.get("Data") or {}
+        skill = (((data.get("Component") or {}).get("Entity")) or "").split(":")[-1]
+        combat.append(("Pet", pet["Id"], pet.get("DisplayName") or pet["Id"],
+                       json.dumps({"Name": pet.get("DisplayName") or pet["Id"], "Skill": skill, "Trigger": (trig.get("Type") or "").split(":")[-1],
+                                   "ScaleFactor": data.get("ScaleFactor"), "Chance": data.get("Chance")})))
+    # Bank upgrades: items in -> a better item out (Amulet of Ranged x100 -> Elite)
+    for u in objects.get("ItemUpgrade", []):
+        combat.append(("ItemUpgrade", u["Id"], u["Id"], json.dumps({
+            "Item": strip(u["UpgradedItem"]), "Qty": u.get("QuantityPerUpgrade", 1),
+            "Items": [(strip(c["Item"]), c["Quantity"]) for c in (u.get("Costs") or {}).get("Items") or []],
+            "Currencies": [(strip(c["Currency"]), c["Quantity"]) for c in (u.get("Costs") or {}).get("Currencies") or []],
+            "Requirements": u.get("Requirements") or []})))
     # Items you can bury for Prayer points (bones, ashes, Magic Dust)
     for it in objects.get("Item", []):
         bury = (it.get("Capabilities") or {}).get("MelvorBase:Bury") or {}

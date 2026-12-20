@@ -14,6 +14,15 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-20
+### New: Pets page
+- Every pet with its bonus, whether you've found it, and your chance so far from your XP
+- Hours to a 50% and 90% chance at your best XP rate, quickest first
+- The 11 Master pets (8× rarer, no bonus yet) listed separately
+
+### New: Bank upgrades that make money
+- On the Money making page: upgrades where what you get sells for more than what goes in
+- How many your bank can do now, the GP that makes, and how close you are on the rest
+
 ### New: Changelog
 - This page: every site update, newest first, with filters by type
 - The Home page shows the latest update

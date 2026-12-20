@@ -177,4 +177,51 @@ cols[4].metric("Ranch", f"{gp(c['ranch'])}/hr")
 st.caption("Sell prices only (there's no player market). Items that are worth more stockpiled, "
            "like quest hand-ins, still count at their sell price.")
 
+# ---------------------------------------------------------------------
+# 5. Bank upgrades (instant money from items you already have)
+# ---------------------------------------------------------------------
+st.header("5. Bank upgrades that make money")
+st.caption("Some items upgrade into a better one right in the bank (e.g. 100 Amulet of Ranged → an Elite "
+           "Amulet of Ranged, or two key halves → a chest key). These are the ones where what you get sells "
+           "for more than what you put in, so upgrading then selling is free GP.")
+from planner import upgrades as up                                   # noqa: E402
+ups = up.upgrade_rows(gd, prof, rank_overrides())
+if not ups:
+    st.info("No upgrades make money right now.")
+else:
+    bank = (prof or {}).get("bank", {})
+    ready = [u for u in ups if u["can"] > 0]
+    if prof:
+        c = st.columns(2)
+        c[0].metric("Upgrades you can do now", f"{sum(u['can'] for u in ready):,}")
+        c[1].metric("GP from doing them all", gp(sum(u["total"] for u in ready)))
+
+    def progress(u):
+        """How close your bank is: the input you're shortest on, e.g. '81 / 100 Amulet of Ranged'."""
+        if not prof:
+            return "-"
+        worst = min(u["inputs"], key=lambda iq: bank.get(iq[0], 0) / iq[1])
+        name = (gd.items.get(worst[0]) or {}).get("name", worst[0])
+        return f"{bank.get(worst[0], 0):,} / {worst[1]:,} {name}"
+
+    table = pd.DataFrame([{
+        "Upgrade into": f"{u['qty']:,} × {u['name']}" if u["qty"] > 1 else u["name"],
+        "Costs": u["input_text"], "GP per upgrade": round(u["profit"]),
+        "You can do": u["can"] if u["allowed"] else "-", "Total GP": round(u["total"]),
+        "Closest": progress(u) if u["can"] == 0 else "ready",
+        "Needs": u["needs"] or "-",
+    } for u in ups])
+    event_up = st.dataframe(table, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                            column_config={"GP per upgrade": st.column_config.NumberColumn(format="localized"),
+                                           "Total GP": st.column_config.NumberColumn(format="localized"),
+                                           "Costs": st.column_config.TextColumn(width="large")})
+    st.caption("Click a row to see where to get the part you're shortest on (Item finder). "
+               "Values use the game's sell prices.")
+    pick = event_up.selection.rows if event_up and event_up.selection else []
+    if pick:
+        u = ups[pick[0]]
+        short = min(u["inputs"], key=lambda iq: bank.get(iq[0], 0) / iq[1])[0]
+        st.session_state["source_item"] = short
+        st.switch_page("views/3_Item_finder.py")
+
 sidebar_status()
