@@ -88,19 +88,69 @@ st.caption("Everything the upgrades above cost, added up. **Time to make** is fr
 sources, _, _, _ = item_sources()
 items, gp_need = sp.shopping_list(gd, shown, prof, sources)
 wallet = prof.get("wallet", {}).get("GoldPieces", 0)
-rows = [{"Item": "🪙 Gold (GP)", "Needed": gp_need, "You have": wallet, "Still to get": max(0, gp_need - wallet),
-         "Time to make": "-", "Levels": "-"}]
-rows += [{"Item": r["name"], "Needed": r["need"], "You have": r["have"], "Still to get": r["left"],
-          "Time to make": hrs(r["hours"]) if r["left"] else "✅ have enough", "Levels": r["skills"] or "-"}
-         for r in items]
-ev = st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", on_select="rerun",
-                  selection_mode="single-row",
-                  column_config={c_: st.column_config.NumberColumn(format="localized")
-                                 for c_ in ("Needed", "You have", "Still to get")})
-sel = ev.selection.rows if ev and ev.selection else []
-if sel and sel[0] > 0:
-    st.session_state["source_item"] = items[sel[0] - 1]["item"]
-    st.switch_page("views/3_Item_finder.py")
+c = st.columns(3)
+c[0].metric("🪙 GP needed", gp(gp_need))
+c[1].metric("You have", gp(wallet))
+c[2].metric("Still to get", gp(max(0, gp_need - wallet)))
+
+group_by = st.segmented_control("Group by", ["Skill that makes it", "Upgrade it's for"],
+                                default="Skill that makes it", key="shop_group") or "Skill that makes it"
+todo = [r for r in items if r["left"] > 0]
+covered = [r for r in items if r["left"] == 0]
+
+
+def total_time(rs):
+    known = [r["hours"] for r in rs if r["hours"]]
+    t = sum(known)
+    return "" if not known else (f" · ~{t:,.0f} hrs" if t < 48 else f" · ~{t / 24:,.0f} days")
+
+
+def item_table(rs, key, qty=None):
+    """One group's table. qty overrides 'Needed' (for the per-upgrade view)."""
+    rs = sorted(rs, key=lambda r: -(r["hours"] or 0))
+    df = pd.DataFrame([{
+        "Item": r["name"], "Needed": qty(r) if qty else r["need"], "You have": r["have"],
+        "Still to get": r["left"], "Hours to make": round(r["hours"], 1) if r["hours"] is not None else None,
+        "Also levels": ", ".join(s_ for s_ in r["skills"].split(", ") if s_ and s_ != r["made_by"])[:60] or "-",
+    } for r in rs])
+    ev = st.dataframe(df, hide_index=True, width="stretch", key=key, on_select="rerun",
+                      selection_mode="single-row", height=min(38 * (len(df) + 1) + 4, 400),
+                      column_config={"Needed": st.column_config.NumberColumn(format="localized"),
+                                     "You have": st.column_config.NumberColumn(format="localized"),
+                                     "Still to get": st.column_config.NumberColumn(format="localized"),
+                                     "Hours to make": st.column_config.NumberColumn(
+                                         format="%.1f", help="From scratch, at your rates. Click the header to sort.")})
+    pick_ = ev.selection.rows if ev and ev.selection else []
+    if pick_:
+        st.session_state["source_item"] = rs[pick_[0]]["item"]
+        st.switch_page("views/3_Item_finder.py")
+
+
+if not todo:
+    st.success("You already have every item these upgrades need. Just the GP to go!")
+elif group_by == "Skill that makes it":
+    groups = {}
+    for r in todo:
+        groups.setdefault(r["made_by"], []).append(r)
+    for name, rs in sorted(groups.items(), key=lambda kv: -sum(r["hours"] or 0 for r in kv[1])):
+        icon = SKILL_EMOJI.get(name, {"Combat drops": "⚔️", "Chests": "🧰", "Shop": "🛒", "Quests": "📜"}.get(name, "📦"))
+        with st.expander(f"{icon} {name} · {len(rs)} item{'s' if len(rs) > 1 else ''}{total_time(rs)}",
+                         expanded=len(groups) <= 4):
+            item_table(rs, key=f"shop_g_{name}")
+else:
+    cats_ = sorted({c_ for r in todo for c_ in r["used_for"]})
+    for cat in cats_:
+        rs = [r for r in todo if cat in r["used_for"]]
+        icon = SKILL_EMOJI.get(cat, "🛒")
+        with st.expander(f"{icon} {cat} upgrades need · {len(rs)} item{'s' if len(rs) > 1 else ''}",
+                         expanded=len(cats_) <= 3):
+            item_table(rs, key=f"shop_u_{cat}", qty=lambda r, c=cat: r["used_for"][c])
+            st.caption("Needed = what this section's upgrades use. You have / Still to get / Hours are for "
+                       "all sections together.")
+if covered:
+    with st.expander(f"✅ Already covered · {len(covered)} item{'s' if len(covered) > 1 else ''} you have enough of"):
+        item_table(covered, key="shop_covered")
+st.caption("Click an item to see every way to get it. Groups are sorted by total time, biggest first.")
 
 # ---------------------------------------------------------------------
 # 2. Recommended

@@ -119,14 +119,31 @@ def upgrades(gd, profile, provides, costs, sources, rates, limited=None, farm_se
     return out
 
 
+def made_by(sources, item):
+    """The group an item goes in: the skill that makes it, or Combat drops,
+    Chests, Shop, Quests. Uses the same best source as the Item finder."""
+    from planner.sources import best_source
+    src = best_source(sources.get(item, []), prefer_shop=True)
+    if not src:
+        return "Other"
+    kind = src["kind"]
+    if kind == "skill":
+        return src.get("skill") or "Other"
+    return {"enemy": "Combat drops", "dungeon": "Combat drops", "open": "Chests", "shop": "Shop",
+            "quest": "Quests"}.get(kind, "Other")
+
+
 def shopping_list(gd, ups, profile, sources):
     """Total items (and GP) for a set of upgrades: needed, have, still to make,
-    and the hours to make the rest from scratch (with the skills that levels)."""
+    and the hours to make the rest from scratch (with the skills that levels),
+    plus the group it belongs to (made_by) and which upgrade sections need it."""
     bank = (profile or {}).get("bank", {})
-    need = {}
+    need, used_for = {}, {}
     for u in ups:
         for i, q in u["items"]:
             need[i] = need.get(i, 0) + q
+            used_for.setdefault(i, {})
+            used_for[i][u["category"]] = used_for[i].get(u["category"], 0) + q
     make = InputCost(gd, sources)
     rows = []
     for i, q in need.items():
@@ -134,7 +151,8 @@ def shopping_list(gd, ups, profile, sources):
         c = make.get(i) if left else None
         rows.append({"item": i, "name": (gd.items.get(i) or {}).get("name", i), "need": q, "have": bank.get(i, 0),
                      "left": left, "hours": left * c["hours"] if c else (0.0 if not left else None),
-                     "skills": ", ".join(sorted(c["xp"])) if c else ""})
+                     "skills": ", ".join(sorted(c["xp"])) if c else "",
+                     "made_by": made_by(sources, i), "used_for": used_for[i]})
     gp_need = sum(u["gp"] for u in ups)
     return sorted(rows, key=lambda r: -(r["hours"] or 0)), gp_need
 
