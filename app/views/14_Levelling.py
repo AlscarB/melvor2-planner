@@ -255,7 +255,14 @@ def afk_tab():
             used = ", ".join(f"{q:,.0f} {name(i)}" for i, q in x["used"].items() if q >= 1)
             made = ", ".join(f"{q:,.0f} {name(i)}" for i, q in sorted(x["made"].items(), key=lambda kv: -kv[1])[:4]
                              if q >= 1)
-            st.caption((f"Uses {used}. " if used else "") + (f"Banks {made}." if made else ""))
+            # Uses in dark red, Banks in dark green (shades picked to stay readable on the dark background)
+            parts = []
+            if used:
+                parts.append(f'<span style="color:#c0504d">Uses {used}.</span>')
+            if made:
+                parts.append(f'<span style="color:#4c9a52">Banks {made}.</span>')
+            if parts:
+                st.markdown(f'<div style="font-size:.875rem">{" ".join(parts)}</div>', unsafe_allow_html=True)
     st.caption("Uses your bonuses today. Combat isn't in the AFK plan yet (it needs food and Safe enemies). "
                "Farming and Ranching keep going in the background on top of this.")
 
