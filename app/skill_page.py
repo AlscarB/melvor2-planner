@@ -146,6 +146,9 @@ def render(skill):
     setup_page(skill, SKILL_EMOJI.get(skill, "📈"), skill=skill)
     gd, _ = game_data()
     all_rates = mark_used_up(gd, rates())
+    # Floating Equipment Loadout panel on the right (like the game's)
+    from loadout_ui import loadout_panel
+    loadout_panel(skill)
     me, _best = header(skill, [r for r in all_rates if r["skill"] == skill])
     level_to(skill, [r for r in all_rates if r["skill"] == skill], me)
     if skill == "Farming":

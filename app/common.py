@@ -118,6 +118,25 @@ def profile():
         except Exception:      # noqa: BLE001 - keep the old reading if the new code can't
             pass
         st.session_state["_save_parsed_with"] = _STAMP["version"]
+    base = st.session_state.get("profile")
+    tries = st.session_state.get("loadout_try") or {}
+    if not base or not tries:
+        return base
+    # "Try it" on a skill's loadout: the same save with those toolbelt swaps.
+    # Kept as one object per (save, swaps) so the rates cache stays valid.
+    key = (id(base), tuple(sorted((sk, tuple(sorted(v.items()))) for sk, v in tries.items())))
+    if st.session_state.get("_try_key") != key:
+        from planner.loadout import _with
+        p = base
+        for sk, swaps in tries.items():
+            p = _with(p, sk, swaps)
+        st.session_state["_try_profile"], st.session_state["_try_key"] = p, key
+    return st.session_state["_try_profile"]
+
+
+def save_profile():
+    """The save exactly as loaded, ignoring any loadout you're trying on."""
+    profile()
     return st.session_state.get("profile")
 
 
@@ -406,6 +425,12 @@ def sidebar_status():
         if p:
             total = sum(s["level"] for s in p["skills"].values())
             st.success(f"Save loaded: total level {total:,}")
+            tries = st.session_state.get("loadout_try") or {}
+            if tries:
+                st.warning("Trying a new loadout in: " + ", ".join(sorted(tries)) + ". Rates everywhere use it.")
+                if st.button("Back to my save's loadout", key="try_reset_all", width="stretch"):
+                    st.session_state["loadout_try"] = {}
+                    st.rerun()
         else:
             st.info("No save loaded: showing base rates. Load one on the Home page.")
         st.caption(f"Game data v{gd.version}. Unofficial fan site, not affiliated with Games by Malcs. "

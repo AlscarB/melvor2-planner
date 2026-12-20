@@ -14,6 +14,13 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-20
+### New: Skill loadouts
+- A floating Equipment Loadout panel on every skill page, laid out like the game's
+- Slots with a green border mean you own something better; click a slot for the best you own and the best you could get
+- Potions and other used-up items show their cost per hour and whether they're worth it
+- Try it: every page uses the suggested loadout until you switch back
+- A Loadouts page with every skill's swaps in one place
+
 ### New: Pets page
 - Every pet with its bonus, whether you've found it, and your chance so far from your XP
 - Hours to a 50% and 90% chance at your best XP rate, quickest first

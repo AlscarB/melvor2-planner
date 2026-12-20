@@ -392,6 +392,18 @@ def main(extract_path: str):
             "Items": [(strip(c["Item"]), c["Quantity"]) for c in (u.get("Costs") or {}).get("Items") or []],
             "Currencies": [(strip(c["Currency"]), c["Quantity"]) for c in (u.get("Costs") or {}).get("Currencies") or []],
             "Requirements": u.get("Requirements") or []})))
+    # Toolbelt slots (per skill, with the game's grid position for the loadout panel)
+    # and toolbelt items (which slot type they fit, requirements, used up or not)
+    for ts in objects.get("ToolbeltSlot", []):
+        combat.append(("ToolbeltSlot", ts["Id"], ts.get("DisplayName") or ts["Id"], json.dumps({
+            "Type": strip(ts.get("FitsType")), "Unlock": ts.get("UnlockRequirements") or [],
+            "X": (ts.get("GridPosition") or {}).get("X", 0), "Y": (ts.get("GridPosition") or {}).get("Y", 0)})))
+    for it in objects.get("Item", []):
+        tb = (it.get("Capabilities") or {}).get("MelvorBase:Toolbelt")
+        if tb:
+            combat.append(("ToolbeltItem", it["Id"], it["Id"], json.dumps({
+                "Type": strip(tb.get("FitsInSlot")), "Requirements": tb.get("Requirements") or [],
+                "Consumes": [strip(c.get("Type")) for c in tb.get("ConsumesOn") or []]})))
     # Items you can bury for Prayer points (bones, ashes, Magic Dust)
     for it in objects.get("Item", []):
         bury = (it.get("Capabilities") or {}).get("MelvorBase:Bury") or {}
