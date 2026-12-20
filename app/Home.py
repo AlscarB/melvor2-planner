@@ -20,6 +20,7 @@ PAGES = {
     "": [P("views/0_Home.py", "Home", "🏠", default=True),
          P("views/1_Skill_rates.py", "All skills", "📈", url_path="all-skills"),
          P("views/4_Money_making.py", "Money making", "💰"),
+         P("views/14_Levelling.py", "Levelling path", "🧭", url_path="levelling"),
          P("views/3_Item_finder.py", "Item finder", "🔎"),
          P("views/7_Combat.py", "Combat", "⚔️"),
          P("views/9_Quests.py", "Quests", "📜")],

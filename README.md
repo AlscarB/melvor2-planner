@@ -60,6 +60,7 @@ extract your own copy (steps below).
 | Melvor-style look: top page bar, skill list sidebar with levels and XP bars, skill rates split into the game's areas/categories, Start here, Feedback page, phone layout checked; farm plots and setup read from the save | Done (batch 13) |
 | A page per skill (own web address, e.g. /fishing) with a game-style header, time to next level and a Level to box; Skill rates became All skills; roomier skill list with levels on the right | Done (batch 14) |
 | Prayer page: best ways to get Prayer points (enemies, Thieving, Hunting, blessed logs), your bank cheapest-first, how long your points last (net of the enemy's drops) and Prayer XP per hour / per point | Done (batch 15) |
+| Levelling path page: the order to train skills for the most levels per hour (greedy with a look-ahead for unlocks), counting time to gather ingredients, three goal types, optional combat skills, background Farming/Ranch levels and key unlocks | Done (batch 16) |
 | Website (Streamlit): rates, action detail, item sources, Astrology advisor | Done (batch 3) |
 
 ## Setup (Windows, PowerShell)
