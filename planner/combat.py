@@ -912,7 +912,9 @@ def evaluate(cd, levels, loadout, stance, spell, prayers, extra_mods, xp_mods, e
         pl, _ = build_player(cd, levels, loadout, stance, spell, prayers, extra_mods, dark,
                              where_for(cd, area, eid in tasks))
         en, est = build_enemy(cd, eid)
-        out.append(fight(cd, pl, en, est, xp_mods=xp_mods))
+        r = fight(cd, pl, en, est, xp_mods=xp_mods)
+        r["_mods"], r["_enemy"] = pl.mods, eid      # for supplies / loot in setup_metrics
+        out.append(r)
     key = (lambda r: r["xp_hr"].get(train, 0)) if train else (lambda r: r["combat_xp_hr"])
     score = sum(key(r) for r in out) / len(out) if out else 0
     taken = sum(r["taken_hr"] for r in out) / len(out) if out else 0
@@ -925,15 +927,73 @@ def stance_trains(cd, stance):
             if strip(g["Component"]["Entity"]) != "Hitpoints"]
 
 
-def optimise(cd, profile, style, enemy_ids, goal="xp", prayers=(), extra_mods=(), xp_mods=None,
-             passes=2, progress=None, train=None):
-    """Best gear you own for `style` against `enemy_ids`.
-    goal 'xp'   = most combat XP per hour (fastest kills)
-    goal 'tank' = least damage taken per hour (XP breaks ties)
-    train       = only count XP for this skill (and only use stances that train it)
-    Method: for every weapon you own of that style (with the right ammo or
-    best spells), fill the other slots one at a time with whatever scores
-    best, then repeat the whole pass so slots can react to each other."""
+# Optimiser goals. Every goal is scored over a session of `session_hrs`:
+# you stop when the first of your ammo, runes or food runs out, so a setup
+# that is 10% faster but runs dry after 2 minutes loses to one that lasts.
+GOALS = {
+    "balanced": "Balanced (whole session)",
+    "xp": "Most XP per hour",
+    "profit": "Most profit",
+    "afk": "Best AFK (up to 24h)",
+    "tank": "Least damage taken",
+}
+AFK_CAP_HRS = 24          # no point lasting longer than the offline cap
+
+
+def setup_metrics(cd, profile, levels, loadout, stance, spell, prayers, extra_mods, xp_mods, enemy_ids,
+                  train=None, food=None, loot=None, session_hrs=8.0):
+    """Everything the goals need for one setup, averaged over enemy_ids:
+    xp (per hour), taken, profit (per hour), lasts (hours until something
+    runs out; inf = never), session_xp_hr / session_profit_hr (per hour of
+    the session, counting the time you'd sit stopped).
+    food = food_plan(..., 1.0) once (which food, heals, how many)
+    loot = {enemy: GP value per kill} once."""
+    xp, taken, out = evaluate(cd, levels, loadout, stance, spell, prayers, extra_mods, xp_mods, enemy_ids,
+                              train=train, tasks=task_enemies(profile))
+    if not out:
+        return None
+    n = len(out)
+    attacks = sum(r["attacks_hr"] for r in out) / n
+    gp = sum((loot or {}).get(r["_enemy"], 0) * r["kills_hr"] for r in out) / n
+    sup = supplies(cd, profile, loadout, spell, out[0]["_mods"], attacks)
+    sup_gp, sup_lasts = supply_summary(sup)
+    food_lasts = food_gp = None
+    if food and taken > 0:
+        per_hr = taken / food["heal"]
+        food_lasts = food["have"] / per_hr
+        food_gp = per_hr * (cd.gd.items.get(food["food"]) or {}).get("sell_gp", 0)
+    lasts = min([x for x in (sup_lasts, food_lasts) if x is not None], default=float("inf"))
+    profit = gp - sup_gp - (food_gp or 0)
+    share = min(1.0, lasts / session_hrs) if session_hrs else 1.0   # share of the session you're fighting
+    return {"xp": xp, "taken": taken, "gp": gp, "profit": profit, "supplies": sup, "supply_lasts": sup_lasts,
+            "food_lasts": food_lasts, "lasts": lasts, "session_xp_hr": xp * share,
+            "session_profit_hr": profit * share if profit > 0 else profit}
+
+
+def goal_key(goal, m):
+    """Sort key for a goal (bigger is better)."""
+    if goal == "tank":
+        return (-m["taken"], m["xp"])
+    if goal == "balanced":
+        return (m["session_xp_hr"], m["xp"], -m["taken"])
+    if goal == "profit":
+        return (m["session_profit_hr"], m["xp"])
+    if goal == "afk":
+        # total XP from one offline run: fast AND long-lasting, so a setup that
+        # barely kills anything can't win just by using nothing up
+        return (m["xp"] * min(m["lasts"], AFK_CAP_HRS), m["xp"])
+    return (m["xp"], -m["taken"])
+
+
+def optimise(cd, profile, style, enemy_ids, goal="balanced", prayers=(), extra_mods=(), xp_mods=None,
+             passes=2, progress=None, train=None, session_hrs=8.0):
+    """Best gear you own for `style` against `enemy_ids`, for a goal in GOALS.
+    train = only count XP for this skill (and only use stances that train it).
+    Method: for every weapon you own of that style (with each sensible ammo
+    or spell), fill the other slots one at a time with whatever scores best,
+    then repeat the whole pass so slots can react to each other.
+    Also keeps the pure fastest setup, so the page can show what the goal
+    traded away ("fastest" and "tradeoffs" in the result)."""
     levels = player_levels(profile)
     have = owned_items(cd, profile)
     wearable = [i for i in have if can_wear(cd, i, profile)]
@@ -942,13 +1002,20 @@ def optimise(cd, profile, style, enemy_ids, goal="xp", prayers=(), extra_mods=()
         by_type.setdefault(cd.slot_type(i), []).append(i)
     weapons = [i for i in by_type.get("Weapon", []) if cd.weapon_style(i) == style]
     usable_slots = open_slots(cd, profile)
+    food = food_plan(cd, profile, 1.0, extra_mods)
+    loot = {e: loot_per_kill(cd, cd.gd, e)[2] for e in enemy_ids}
+    bank = (profile or {}).get("bank") or {}
+
+    def metrics(lo, stance, spell):
+        return setup_metrics(cd, profile, levels, lo, stance, spell, prayers, extra_mods, xp_mods, enemy_ids,
+                             train, food, loot, session_hrs)
 
     def score(lo, stance, spell):
-        s, taken, _ = evaluate(cd, levels, lo, stance, spell, prayers, extra_mods, xp_mods, enemy_ids, train=train,
-                               tasks=task_enemies(profile))
-        return (s, -taken) if goal == "xp" else (-taken, s)
+        m = metrics(lo, stance, spell)
+        return goal_key(goal, m) if m else (float("-inf"),)
 
-    best = None
+    best = fastest = None
+    tradeoffs = {}            # slot -> what the fastest pick would have been, when the goal chose otherwise
     for wi, weapon in enumerate(weapons):
         if progress:
             progress(wi / max(1, len(weapons)), display(cd.items[weapon]))
@@ -959,15 +1026,20 @@ def optimise(cd, profile, style, enemy_ids, goal="xp", prayers=(), extra_mods=()
             pass                                           # thrown weapon (boomerangs): it's its own ammo
         elif wcap.get("RequiredAmmoType"):
             need = strip(wcap["RequiredAmmoType"])
-            ammo_opts = [a for a in by_type.get("Ammo", []) if strip(equipment_of(cd.items[a]).get("AmmoType")) == need]
-            if not ammo_opts:
+            fits = [a for a in by_type.get("Ammo", []) if strip(equipment_of(cd.items[a]).get("AmmoType")) == need]
+            if not fits:
                 continue                                   # no ammo for it in the bank
-            ammo_opts.sort(key=lambda a: _stats_block(equipment_of(cd.items[a]).get("Stats"))[0].get("RangedStrengthBonus", 0),
-                           reverse=True)
-            ammo_opts = ammo_opts[:2]
-        spell_opts = spells_for(cd, weapon, profile)[:2] if style == "Magic" else [None]
-        if style == "Magic" and not spell_opts:
-            continue
+            strongest = sorted(fits, key=lambda a: _stats_block(equipment_of(cd.items[a]).get("Stats"))[0]
+                               .get("RangedStrengthBonus", 0), reverse=True)
+            # the 2 strongest, plus (for goals that care about running out) the 2 you have most of
+            ammo_opts = strongest[:2]
+            if goal != "xp":
+                ammo_opts += [a for a in sorted(fits, key=lambda a: -bank.get(a, 0))[:2] if a not in ammo_opts]
+        spell_opts = spells_for(cd, weapon, profile) if style == "Magic" else [None]
+        if style == "Magic":
+            spell_opts = spell_opts[:2] if goal == "xp" else spell_opts[:5]
+            if not spell_opts:
+                continue
         stances = cd.weapon_stances(weapon)
         if train:
             stances = [st for st in stances if train in stance_trains(cd, st)]
@@ -980,7 +1052,8 @@ def optimise(cd, profile, style, enemy_ids, goal="xp", prayers=(), extra_mods=()
                     lo["Ammo"] = ammo
                 # stance: whichever scores best with just the weapon
                 stance = max(stances, key=lambda st: score(lo, st, spell))
-                for _ in range(passes):
+                slot_notes = {}
+                for pass_no in range(passes):
                     for slot in usable_slots:
                         if slot in ("Weapon",) or slot in blocked or (slot == "Ammo" and ammo):
                             continue
@@ -990,25 +1063,44 @@ def optimise(cd, profile, style, enemy_ids, goal="xp", prayers=(), extra_mods=()
                                                   and lo.get(slot) != c)]
                         if stype == "Ammo":                # ammo that does nothing for this weapon
                             cands = [None]
-                        best_c, best_s = lo.get(slot), None
+                        best_c, best_s, fast_c, fast_m, all_m = lo.get(slot), None, None, None, {}
                         for c in cands:
                             trial = dict(lo)
                             if c is None:
                                 trial.pop(slot, None)
                             else:
                                 trial[slot] = c
-                            sc = score(trial, stance, spell)
+                            m = metrics(trial, stance, spell)
+                            if not m:
+                                continue
+                            all_m[c] = m
+                            sc = goal_key(goal, m)
                             if best_s is None or sc > best_s:
                                 best_c, best_s = c, sc
+                            if fast_m is None or goal_key("xp", m) > goal_key("xp", fast_m):
+                                fast_c, fast_m = c, m
                         if best_c is None:
                             lo.pop(slot, None)
                         else:
                             lo[slot] = best_c
+                        # last pass: note where the goal picked something slower than the fastest
+                        if pass_no == passes - 1 and fast_c != best_c and best_c in all_m \
+                                and fast_m["xp"] > all_m[best_c]["xp"] * 1.001:   # only real XP trade-offs
+                            slot_notes[slot] = {"fastest": fast_c, "picked": best_c,
+                                                "fast": fast_m, "pick": all_m[best_c]}
                 # final: best stance for the finished gear
                 stance = max(stances, key=lambda st: score(lo, st, spell))
-                sc = score(lo, stance, spell)
+                m = metrics(lo, stance, spell)
+                sc = goal_key(goal, m)
                 if best is None or sc > best["score"]:
-                    best = {"loadout": dict(lo), "stance": stance, "spell": spell, "score": sc}
+                    best = {"loadout": dict(lo), "stance": stance, "spell": spell, "score": sc, "metrics": m}
+                    tradeoffs = slot_notes
+                if fastest is None or m["xp"] > fastest["metrics"]["xp"]:
+                    fastest = {"loadout": dict(lo), "stance": stance, "spell": spell, "metrics": m}
+    if best:
+        best["goal"] = goal
+        best["fastest"] = fastest
+        best["tradeoffs"] = tradeoffs
     return best
 
 

@@ -14,6 +14,12 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-21
+### New: Gear optimiser goals
+- Balanced (the default): most XP over your whole session, so it won't pick arrows or runes that run out in minutes
+- Most profit, Best AFK (most XP from one offline run, up to 24h), plus the old Most XP and Least damage taken
+- Shows what runs out first (ammo, runes or food) and how long your setup lasts
+- "Why not the fastest gear?" explains each trade-off, e.g. +16% XP/hr but lasts 2m instead of 11m
+
 ### New: Ammo and rune costs for Ranged and Magic
 - Best enemies shows the ammo or runes you use per hour, how long your bank supply lasts, and Net GP/hr (loot minus ammo, runes and food)
 - Counts every saving chance from the game: gear, Gold Quiver, potions and Astrology, plus staff and wand rune discounts

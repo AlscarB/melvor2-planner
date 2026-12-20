@@ -131,7 +131,17 @@ with tab_gear:
                                   help="Only counts XP for this skill, and only uses stances that train it "
                                        "(e.g. Defence -> Block for melee).")
         train = None if train_pick.startswith("Any") else train_pick
-        goal = c3.radio("Goal", ["Most XP (fastest kills)", "Least damage taken"], horizontal=True)
+        goal_ids = list(cb.GOALS)
+        goal = c3.selectbox("Goal", goal_ids, format_func=lambda g: cb.GOALS[g], key="opt_goal",
+                            help="Balanced: most XP over your session. You stop when your ammo, runes or food run "
+                                 "out, so a slightly slower setup that lasts can beat a fast one that runs dry. "
+                                 "Most XP per hour: pure speed, ignores running out. Most profit: loot minus ammo, "
+                                 "runes and food over the session. Best AFK: most XP from one offline run (up to "
+                                 "24h). Least damage taken: safest.")
+        session = 8.0
+        if goal in ("balanced", "profit"):
+            session = c3.slider("Session length (hours)", 1, 24, 8, key="opt_session",
+                                help="How long you'll leave it running.")
         # Targets: your best few enemies with your current gear, or one you pick
         open_rows = cb.enemy_table(cd, gd, prof, current, cd.weapon_stances(current["Weapon"])[0], None, (),
                                    mods, xp_mods) if current.get("Weapon") else []
@@ -148,11 +158,12 @@ with tab_gear:
 
         if st.button("Find my best gear", type="primary", disabled=not targets):
             bar = st.progress(0.0, text="Trying weapons...")
-            best = cb.optimise(cd, prof, style, targets, goal="xp" if goal.startswith("Most") else "tank",
+            best = cb.optimise(cd, prof, style, targets, goal=goal, session_hrs=float(session),
                                extra_mods=mods, xp_mods=xp_mods, train=train,
                                progress=lambda f, w: bar.progress(min(1.0, f), text=f"Trying {w}..."))
             bar.empty()
-            st.session_state["combat_best"] = best and {**best, "style": style, "targets": targets, "train": train}
+            st.session_state["combat_best"] = best and {**best, "style": style, "targets": targets, "train": train,
+                                                         "session": float(session)}
             if not best:
                 st.warning(f"You don't own a {style.lower()} weapon you can use"
                            + (" (with ammo)" if style == "Ranged" else "")
@@ -186,18 +197,67 @@ with tab_gear:
                     now = {}
                 st.dataframe(pd.DataFrame([{"Stat": k, "Best": str(v), "Now": str(now.get(k, "-"))} for k, v in new.items()]),
                              hide_index=True, use_container_width=True)
-                s_new, t_new, _ = cb.evaluate(cd, levels, lo, best["stance"], best["spell"], (), mods, xp_mods,
-                                              best["targets"], train=best.get("train"))
-                st.metric(f"{best.get('train') or 'Combat'} XP/hr vs targets", f"{s_new:,.0f}")
-                st.metric("Damage taken/hr", f"{t_new:,.0f}")
-            if style in ("Ranged", "Magic"):
-                a_new = cb.average_fight(cd, prof, lo, best["stance"], best["spell"], (), mods, xp_mods, best["targets"])
-                if a_new and a_new["supplies"]:
-                    st.markdown(f"**Uses up:** {uses_text(a_new['supplies'])} per hour · "
-                                f"**lasts** {hrs_text(a_new['supply_lasts_hr'])} · "
-                                f"**costs** {a_new['supply_gp_hr']:,.0f} GP/hr at sell price")
-                    with st.expander("Details"):
-                        supplies_block(a_new["supplies"], "gear")
+                m = best.get("metrics") or {}
+                k1, k2 = st.columns(2)
+                k1.metric(f"{best.get('train') or 'Combat'} XP/hr", f"{m.get('xp', 0):,.0f}")
+                k2.metric("Damage taken/hr", f"{m.get('taken', 0):,.0f}")
+                k1.metric("Lasts", "No limit" if m.get("lasts", float("inf")) == float("inf") else hrs_text(m["lasts"]),
+                          help="Until the first of your ammo, runes or food runs out (from your bank).")
+                k2.metric("Profit/hr", f"{m.get('profit', 0):,.0f}",
+                          help="Loot minus ammo, runes and food, at sell price.")
+
+            # What runs out first, and what that means for the session
+            if m:
+                limits = []
+                if m.get("supply_lasts") is not None:
+                    first = min((x for x in m["supplies"] if x["lasts_hr"] is not None), key=lambda x: x["lasts_hr"])
+                    limits.append((m["supply_lasts"], f"{item_name(first['item'])} ({first['have']:,})"
+                                   if first["item"] else "ammo (none equipped)"))
+                if m.get("food_lasts") is not None:
+                    food = cb.food_plan(cd, prof, 1.0, mods)
+                    limits.append((m["food_lasts"], f"food ({food['have']:,} {item_name(food['food'])})" if food else "food"))
+                if limits:
+                    h, what = min(limits)
+                    sess = best.get("session", 8.0) if best.get("goal") in ("balanced", "profit") else cb.AFK_CAP_HRS
+                    if h < sess:
+                        st.warning(f"**Runs out first: {what}**, after {hrs_text(h)}. Over a {sess:g}h session that's "
+                                   f"about {m['xp'] * h:,.0f} XP, then nothing until you top up.")
+                    else:
+                        st.success(f"Lasts the whole {sess:g}h session (first to run out: {what}, after {hrs_text(h)}).")
+                if m.get("supplies"):
+                    with st.expander(f"Uses up: {uses_text(m['supplies'])} per hour"):
+                        supplies_block(m["supplies"], "gear")
+
+            # What the goal traded away compared with pure speed
+            fast = best.get("fastest")
+            notes = []
+            if best.get("goal") not in ("xp", "tank") and fast and fast["metrics"]["xp"] > m.get("xp", 0) * 1.001:
+                fm = fast["metrics"]
+                diff = {s_: (fast["loadout"].get(s_), lo.get(s_)) for s_ in ("Weapon", "Ammo")
+                        if fast["loadout"].get(s_) != lo.get(s_)}
+                what = ", ".join(f"{name_of(f)} instead of {name_of(p)}" for f, p in diff.values())
+                if fast["spell"] != best["spell"] and fast["spell"]:
+                    what = (what + ", " if what else "") + f"{cb.display(cd.spells[fast['spell']])} instead of " \
+                                                           f"{cb.display(cd.spells[best['spell']])}"
+                notes.append(f"**Fastest setup** ({what or 'other gear'}): {fm['xp'] / max(1, m['xp']) - 1:+.0%} XP/hr, "
+                             f"but lasts {hrs_text(fm['lasts']) if fm['lasts'] != float('inf') else 'forever'} "
+                             f"instead of {hrs_text(m['lasts']) if m['lasts'] != float('inf') else 'forever'}.")
+            for slot, t in (best.get("tradeoffs") or {}).items():
+                fm, pm = t["fast"], t["pick"]
+                why = []
+                if pm["lasts"] > fm["lasts"]:
+                    why.append(f"lasts {hrs_text(pm['lasts'])} instead of {hrs_text(fm['lasts'])}")
+                if pm["profit"] > fm["profit"]:
+                    why.append(f"{pm['profit'] - fm['profit']:+,.0f} profit/hr")
+                if pm["taken"] < fm["taken"]:
+                    why.append(f"{1 - pm['taken'] / max(1, fm['taken']):.0%} less damage taken")
+                notes.append(f"**{slot.replace('RingSlot', 'Ring ')}:** {name_of(t['picked'])} instead of "
+                             f"{name_of(t['fastest'])} ({pm['xp'] / max(1, fm['xp']) - 1:+.1%} XP/hr"
+                             + (", " + ", ".join(why) if why else "") + ")")
+            if notes:
+                st.markdown("**Why not the fastest gear?**")
+                for n_ in notes:
+                    st.markdown("- " + n_)
             if st.button("Use this gear on the other tabs"):
                 st.session_state["combat_setup"] = {"loadout": lo, "stance": best["stance"], "spell": best["spell"]}
                 st.success("Done. The Best enemies and Prayers tabs now use this gear.")
