@@ -14,6 +14,12 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-20
+### New: Progress
+- The game's Completion Log worked out from your save: the overall % and all six categories, with the same totals as the game
+- Skill Levels with time to your next level, Mastery Guilds with your closest unfinished tasks, Items grouped by where they come from, Monsters by area, Quests and Pets
+- Fastest % gains: what raises your overall % most per hour, plus shop items you've never had and quests you can work on
+- Still missing items list: click one to open it in the Item finder
+
 ### Fixed: Loadout panel jumping
 - Clicking a slot only redraws the panel, so the page no longer flickers or shifts
 

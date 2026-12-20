@@ -383,6 +383,11 @@ def main(extract_path: str):
         combat.append(("ShopSub", sc["Id"], sc.get("DisplayName") or sc["Id"],
                        json.dumps({"Name": sc.get("DisplayName") or sc["Id"], "Category": cid,
                                    "CategoryName": cats.get(cid, cid)})))
+    # What the game leaves out of the Completion Log (IgnoreCompletion), so the
+    # Progress page's totals match the game's (e.g. 1,794 items, 179 monsters)
+    combat.append(("Completion", "ignore", "Completion ignore lists", json.dumps({
+        kind: sorted(x["Id"] for x in objects.get(kind, []) if x.get("IgnoreCompletion"))
+        for kind in ("Item", "Enemy", "Quest")})))
     # Pets: which skill's XP rolls for each, and the chance scale
     # (chance per XP gain = XP gained / ScaleFactor; Entities/Pet trigger ChancePerExperience)
     for pet in objects.get("Pet", []):
