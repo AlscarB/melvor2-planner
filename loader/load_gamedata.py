@@ -376,6 +376,13 @@ def main(extract_path: str):
     for sp in objects.get("ShopPurchase", []):
         if sp.get("Requirements"):
             combat.append(("ShopReqs", sp["Id"], sp.get("DisplayName") or sp["Id"], json.dumps(sp["Requirements"])))
+    # Shop subcategories with their category ("Firemaking Tools" -> Firemaking), for the Shop upgrades page
+    cats = {c["Id"]: c.get("DisplayName") or c["Id"] for c in objects.get("ShopCategory", [])}
+    for sc in objects.get("ShopSubcategory", []):
+        cid = strip(sc.get("Category"))
+        combat.append(("ShopSub", sc["Id"], sc.get("DisplayName") or sc["Id"],
+                       json.dumps({"Name": sc.get("DisplayName") or sc["Id"], "Category": cid,
+                                   "CategoryName": cats.get(cid, cid)})))
     # Pets: which skill's XP rolls for each, and the chance scale
     # (chance per XP gain = XP gained / ScaleFactor; Entities/Pet trigger ChancePerExperience)
     for pet in objects.get("Pet", []):

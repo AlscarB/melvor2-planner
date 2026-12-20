@@ -27,6 +27,7 @@ PAGES = {
     "Planners": [P("views/13_Prayer.py", "Prayer", "✨", url_path="prayer"),
                  P("views/16_Pets.py", "Pets", "🐾", url_path="pets"),
                  P("views/17_Loadouts.py", "Loadouts", "🧰", url_path="loadouts"),
+                 P("views/18_Shop_upgrades.py", "Shop upgrades", "🛒", url_path="shop-upgrades"),
                  P("views/5_Astrology.py", "Astrology", "⭐"),
                  P("views/6_Ranch_planner.py", "Ranch planner", "🐄"),
                  P("views/8_Cooking_planner.py", "Cooking", "🍳", url_path="cooking")],

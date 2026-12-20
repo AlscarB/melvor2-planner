@@ -14,6 +14,11 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-20
+### New: Shop upgrades
+- Every upgrade you haven't bought, with what it really does to your best XP/hr and GP/hr
+- A shopping list: how many of each item (Iron Bars and all) you need to buy them all, and how long to make them
+- Recommended: what you can buy now, the best value next, and what to skip for now
+
 ### New: Skill loadouts
 - A floating Equipment Loadout panel on every skill page, laid out like the game's
 - Slots with a green border mean you own something better; click a slot for the best you own and the best you could get
