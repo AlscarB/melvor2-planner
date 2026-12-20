@@ -14,6 +14,9 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-20
+### Fixed: Loadout panel jumping
+- Clicking a slot only redraws the panel, so the page no longer flickers or shifts
+
 ### New: Shop upgrades
 - Every upgrade you haven't bought, with what it really does to your best XP/hr and GP/hr
 - A shopping list: how many of each item (Iron Bars and all) you need to buy them all, and how long to make them

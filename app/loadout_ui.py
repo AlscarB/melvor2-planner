@@ -49,23 +49,38 @@ def cached_optimise(skill, metric, action_id=None):
     return store[key]
 
 
+def _cached_only(skill, metric, action_id=None):
+    """The cached result if it's already worked out, else False (no spinner flash on clicks)."""
+    key = (_save_token(), str(st.session_state.get("loadout_try")), skill, metric, action_id, _STAMP["version"])
+    return st.session_state.get("_lo_cache", {}).get(key, False)
+
+
 def _pct(o):
     return f"{o['pct']:+.1%}"
 
 
 def loadout_panel(skill):
     """Draw the floating loadout panel for one skill."""
-    prof = profile()
-    if not prof:
+    if not profile():
         return
     st.markdown(PANEL_CSS, unsafe_allow_html=True)
+    _panel(skill)
+
+
+@st.fragment
+def _panel(skill):
+    """The panel is a Streamlit "fragment": clicking a slot or the XP/GP toggle
+    re-runs only this panel, not the whole page, so nothing else redraws or
+    jumps. Try it / Undo re-run the whole page on purpose (every rate changes)."""
     with st.container(key="loadout_panel"):
         st.markdown(f"#### 🧰 Equipment Loadout")
         goal = st.segmented_control("Optimise for", ["XP", "GP"], default="XP", key=f"lo_goal_{skill}",
                                     label_visibility="collapsed") or "XP"
         metric = "xp_hr" if goal == "XP" else "gp_hr"
-        with st.spinner("Trying every item..."):
-            res = cached_optimise(skill, metric)
+        res = _cached_only(skill, metric)
+        if res is False:                                   # first time for this skill/goal: work it out
+            with st.spinner("Trying every item..."):
+                res = cached_optimise(skill, metric)
         if not res:
             st.caption("Nothing to train in this skill yet.")
             return
@@ -90,7 +105,7 @@ def loadout_panel(skill):
                 if cols[s["x"]].button(f"{icon}{badge}", key=f"{state}_{skill}_{s['slot']}", help=tip,
                                        width="stretch"):
                     st.session_state[sel_key] = None if st.session_state.get(sel_key) == s["slot"] else s["slot"]
-                    st.rerun()
+                    st.rerun(scope="fragment")                 # redraw just the panel
         st.markdown('<div class="lo-muted">Green border: you own something better. · = something equipped. '
                     'Click a slot for details.</div>', unsafe_allow_html=True)
 
@@ -114,10 +129,10 @@ def loadout_panel(skill):
         if res["swaps"] and a.button("Try it", key=f"lo_try_{skill}", type="primary", width="stretch",
                                      help="Every page uses this loadout until you switch back."):
             tries[skill] = {**tries.get(skill, {}), **res["swaps"]}
-            st.rerun()
+            st.rerun(scope="app")                          # every rate on the page changes
         if skill in tries and b.button("Undo", key=f"lo_undo_{skill}", width="stretch"):
             tries.pop(skill, None)
-            st.rerun()
+            st.rerun(scope="app")
 
 
 def _slot_details(skill, s, metric):
