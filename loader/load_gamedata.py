@@ -234,6 +234,15 @@ def main(extract_path: str):
 
     # ---- Shop --------------------------------------------------------
     shop, shop_costs, shop_gives = [], [], []
+    # The game (alpha.6) hides purchases marked "Will be removed from the Shop
+    # in a future update." (Cowhide and the Dragonhides) even though they're
+    # still in the data, so skip them. Other "will be removed" notes (alpha
+    # seeds, the alpha bank slots) are worded differently and still show.
+    hidden = {p["Id"] for p in objects["ShopPurchase"]
+              if "removed from the shop in a future update" in (p.get("Description") or "").lower()}
+    if hidden:
+        print(f"Skipping {len(hidden)} shop purchases the game hides: {', '.join(sorted(hidden))}")
+    objects["ShopPurchase"] = [p for p in objects["ShopPurchase"] if p["Id"] not in hidden]
     for p in objects["ShopPurchase"]:
         shop.append((p["Id"], p["DisplayName"], strip(p.get("Subcategory")), p.get("Description"), p.get("DefaultBuyLimit")))
         costs = p.get("Costs") or {}
