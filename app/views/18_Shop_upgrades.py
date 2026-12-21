@@ -6,6 +6,7 @@ really does to your rates, which to buy first, and the total shopping list
 import pandas as pd
 import streamlit as st
 
+from common import guide_link
 from common import (setup_page, sidebar_status, game_data, rates, profile, need_save_note, item_sources, gp,
                     farm_setup, rank_overrides, _save_token, _STAMP, _shop_and_quests, SKILL_EMOJI)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
@@ -15,6 +16,7 @@ setup_page("Shop upgrades", "🛒")
 gd, limited = game_data()
 prof = profile()
 st.title("🛒 Shop upgrades")
+guide_link("shop_upgrades", "How this works")
 need_save_note()
 if not prof:
     st.info("This page checks what you've bought and what's in your bank, so it needs your save. "

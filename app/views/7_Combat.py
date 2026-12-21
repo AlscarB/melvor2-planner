@@ -10,6 +10,7 @@ All maths is in planner/combat.py (copied from the game's code).
 import pandas as pd
 import streamlit as st
 
+from common import guide_link
 from common import (setup_page, sidebar_status, game_data, profile, rank_overrides, icon, item_name, gp,
                     need_save_note, COMBAT_STYLE)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
@@ -115,6 +116,7 @@ tab_gear, tab_enemies, tab_prayers, tab_slayer, tab_dungeons = st.tabs(
 # 1. Gear optimiser
 # =====================================================================
 with tab_gear:
+    guide_link("ammo_runes", "How ammo and runes work", key="gl_ammo")
     if not prof:
         st.info("Load your save on the Home page: the optimiser picks from the gear in your bank.")
     else:
@@ -302,6 +304,7 @@ def setup_controls(where):
 # 2. Best enemies
 # =====================================================================
 with tab_enemies:
+    guide_link("combat_basics", "How combat works", key="gl_combat")
     chosen = setup_controls("enemies")
     if not chosen:
         st.info("Load your save (with a weapon equipped), or run the gear optimiser first.")
@@ -499,6 +502,7 @@ with tab_prayers:
 # 4. Slayer
 # =====================================================================
 with tab_slayer:
+    guide_link("slayer", "How Slayer works", key="gl_slayer")
     chosen = setup_controls("slayer")
     if not chosen:
         st.info("Load your save (with a weapon equipped), or run the gear optimiser first.")

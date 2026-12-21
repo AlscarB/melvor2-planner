@@ -15,6 +15,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+from common import guide_link
 from common import (setup_page, sidebar_status, game_data, rates, profile, need_save_note, item_sources,
                     combat_data, combat_setup, farm_plot_counts, rank_overrides, open_skill, SKILL_EMOJI,
                     SKILL_GROUPS, _save_token)
@@ -277,6 +278,7 @@ mode = st.segmented_control("Plan for", ["⚡ Active: most levels per hour", "�
 if mode.startswith("⚡"):
     active_tab()
 else:
+    guide_link("offline_afk", "How offline and AFK work", key="gl_afk")
     afk_tab()
 
 sidebar_status()

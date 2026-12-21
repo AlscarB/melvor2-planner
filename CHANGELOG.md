@@ -14,6 +14,12 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-21
+### New: Guide
+- 10 plain-English topics on how the game works: Getting started, Offline and AFK, Combat basics, Ammo and runes, Slayer, Mastery Guilds, Prayer, Pets, Completion Log and Shop upgrades
+- Every rule is checked against the game code (version 0.11.9-alpha.6) and matches what the planner uses
+- Each topic has its own link, e.g. /guide?topic=slayer, plus a search box
+- "How this works" links on the Combat, Prayer, Pets, Shop upgrades, Progress and Levelling path (AFK) pages
+
 ### Improved: Slayer
 - Keep or reroll advice for your current tasks, worked out from the reroll cost and your long-run rate
 - Best blocks for each master (too risky enemies first, then the slowest), with how long the block cost takes to pay back

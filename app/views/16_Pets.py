@@ -5,6 +5,7 @@ or 90% chance takes at your best XP rate. Maths in planner/pets.py.
 import pandas as pd
 import streamlit as st
 
+from common import guide_link
 from common import (setup_page, sidebar_status, game_data, rates, profile, need_save_note, item_sources,
                     pretty_stat, SKILL_EMOJI)
 from skill_page import mark_used_up, limited
@@ -15,6 +16,7 @@ setup_page("Pets", "🐾")
 gd, _ = game_data()
 prof = profile()
 st.title("🐾 Pets")
+guide_link("pets", "How this works")
 need_save_note()
 st.caption("Every skill has a pet. Each time you gain XP in that skill the game rolls a chance of "
            "**XP gained ÷ 13,034,431** (the XP for level 99), so on average a pet takes one level 99's worth "

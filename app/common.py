@@ -585,3 +585,10 @@ def item_sources():
         st.session_state["_src"] = (srcs, note, enemies, dungeons)
         st.session_state["_src_key"] = key
     return st.session_state["_src"]
+
+
+def guide_link(topic, label="How this works", key=None):
+    """A small button that opens the Guide at one topic (see guide/ folder)."""
+    if st.button(f"📖 {label} →", key=key or f"guide_{topic}", type="tertiary"):
+        st.session_state["guide_pick"] = topic
+        st.switch_page("views/20_Guide.py")
