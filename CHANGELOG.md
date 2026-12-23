@@ -14,6 +14,14 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-23
+### New: Best in slot
+- The gear optimiser can pick from gear you own, any gear you can wear now, or the best in the game at any level
+- Gear you don't own yet is marked 🛒 with where to get it (bank upgrade, which skill makes it, who drops it); click it to open its Database page
+- Only gear you can actually get is suggested
+
+### Fixed: Optimiser taking off gear that doesn't hurt
+- When two options score the same (e.g. an amulet whose bonus doesn't change your max hit), it now keeps what you're wearing instead of suggesting you take it off
+
 ### New: Database
 - Every monster and item in the game, under More → Database, each with its own link (e.g. /database?monster=Hobgolbin)
 - Monsters: stats, special attacks, areas, dungeons and Slayer Masters, every drop with its chance per kill ("1 in 22") and average GP per kill, and how the fight goes with your gear

@@ -10,7 +10,7 @@ All maths is in planner/combat.py (copied from the game's code).
 import pandas as pd
 import streamlit as st
 
-from common import guide_link
+from common import guide_link, item_sources
 from common import (setup_page, sidebar_status, game_data, profile, rank_overrides, icon, item_name, gp,
                     need_save_note, COMBAT_STYLE)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
@@ -161,10 +161,22 @@ with tab_gear:
         if target_pick.startswith("My top") and auto:
             st.caption("Optimising against: " + ", ".join(cb.display(cd.enemies[e]) for e in auto))
 
+        pool = st.segmented_control(
+            "Pick from", list(cb.POOLS), format_func=lambda k: cb.POOLS[k], default="owned", key="opt_pool",
+            help="Gear I own: your bank and what you're wearing. Any gear I can wear now: best-in-slot for your "
+                 "levels, owned or not. Best in the game: best-in-slot at any level, for something to aim for."
+        ) or "owned"
+        if pool != "owned" and goal in ("balanced", "profit", "afk"):
+            st.caption("For gear you don't own yet, how long ammo and food would last can't be known, so this "
+                       "uses **Most XP per hour**.")
+
         if st.button("Find my best gear", type="primary", disabled=not targets):
             bar = st.progress(0.0, text="Trying weapons...")
+            # gear that can be got: anything with a source, or a bank upgrade of something
+            srcs_now = item_sources()[0]
+            obtainable = {i for i, v in srcs_now.items() if v} | set(gd.combat.get("ItemUpgrade") or {})
             best = cb.optimise(cd, prof, style, targets, goal=goal, session_hrs=float(session),
-                               extra_mods=mods, xp_mods=xp_mods, train=train,
+                               extra_mods=mods, xp_mods=xp_mods, train=train, pool=pool, obtainable=obtainable,
                                progress=lambda f, w: bar.progress(min(1.0, f), text=f"Trying {w}..."))
             bar.empty()
             st.session_state["combat_best"] = best and {**best, "style": style, "targets": targets, "train": train,
@@ -177,16 +189,48 @@ with tab_gear:
         best = st.session_state.get("combat_best")
         if best and best["style"] == style:
             lo = best["loadout"]
+            not_owned = set(best.get("not_owned") or [])
+            srcs_all = item_sources()[0]
+
+            def get_it(i):
+                """Where to get gear you don't own: a bank upgrade, else its quickest source
+                you can use (any source if none is open to you yet)."""
+                from planner.sources import best_source
+                up = (gd.combat.get("ItemUpgrade") or {}).get(i)
+                if up and up.get("Items"):
+                    base = name_of(up["Items"][0][0])
+                    return f"Bank upgrade of {base} (+ {len(up['Items']) - 1} materials)"
+                top = best_source(srcs_all.get(i, []), prefer_shop=True)
+                if not top:
+                    return "No known source"
+                where = {"skill": top.get("skill") or "Skill", "enemy": "Dropped by", "shop": "Shop",
+                         "open": "Found in", "quest": "Quest", "dungeon": "Dungeon"}.get(top["kind"], top["kind"])
+                return f"{where}: {top['name']}" + ("" if top.get("can_do") else " (locked for you)")
+
+            slots_shown = [s for s in cb.open_slots(cd, prof) if lo.get(s) or current.get(s)]
             rows = [{"Slot": s.replace("RingSlot", "Ring "), "": icon(name_of(lo.get(s)) if lo.get(s) else "-"),
-                     "Best": name_of(lo.get(s)) if lo.get(s) else "-",
+                     "Best": (name_of(lo.get(s)) + (" 🛒" if lo.get(s) in not_owned else "")) if lo.get(s) else "-",
                      "Now": name_of(current.get(s)) if current.get(s) else "-",
-                     "Change": "✓ swap" if lo.get(s) != current.get(s) else ""}
-                    for s in cb.open_slots(cd, prof) if lo.get(s) or current.get(s)]
+                     "Change": "✓ swap" if lo.get(s) != current.get(s) else "",
+                     **({"Get it from": get_it(lo[s]) if lo.get(s) in not_owned else ""}
+                        if not_owned else {})}
+                    for s in slots_shown]
             left, right = st.columns([3, 2])
             with left:
-                st.subheader("Best gear")
-                st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True,
-                             column_config={"": st.column_config.ImageColumn(width="small")})
+                st.subheader("Best gear" if best.get("pool", "owned") == "owned" else
+                             f"Best in slot: {cb.POOLS[best['pool']]}")
+                ev_bis = st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True,
+                                      on_select="rerun", selection_mode="single-row", key="bis_table",
+                                      column_config={"": st.column_config.ImageColumn(width="small")})
+                if not_owned:
+                    st.caption("🛒 = you don't own it yet. Click a row to open that item in the Database "
+                               "(who drops it, how to make it).")
+                    sel = ev_bis.selection.rows if ev_bis and ev_bis.selection else []
+                    if sel and lo.get(slots_shown[sel[0]]) and st.session_state.get("_bis_sel") != sel:
+                        st.session_state["_bis_sel"] = sel
+                        st.session_state.update(db_item=lo[slots_shown[sel[0]]], _db_kind_next="Items",
+                                                _db_qp=("i", lo[slots_shown[sel[0]]]))
+                        st.switch_page("views/21_Database.py")
                 extra = f"Stance: **{stance_name(best['stance'])}**"
                 if best["spell"]:
                     extra += f" · Spell: **{cb.display(cd.spells[best['spell']])}**"
@@ -265,7 +309,9 @@ with tab_gear:
                     st.markdown("- " + n_)
             if st.button("Use this gear on the other tabs"):
                 st.session_state["combat_setup"] = {"loadout": lo, "stance": best["stance"], "spell": best["spell"]}
-                st.success("Done. The Best enemies and Prayers tabs now use this gear.")
+                st.success("Done. The Best enemies and Prayers tabs now use this gear"
+                           + (" (including the 🛒 pieces you don't own yet, to see what they'd do)."
+                              if best.get("not_owned") else "."))
 
 # ---------------------------------------------------------------------
 # Shared setup for tabs 2 and 3

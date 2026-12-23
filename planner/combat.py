@@ -987,8 +987,16 @@ def goal_key(goal, m):
     return (m["xp"], -m["taken"])
 
 
+POOLS = {
+    "owned": "Gear I own",
+    "wearable": "Any gear I can wear now",
+    "all": "Best in the game (any level)",
+}
+PRUNE = 8                 # with big pools, only the strongest few per slot are tried in full
+
+
 def optimise(cd, profile, style, enemy_ids, goal="balanced", prayers=(), extra_mods=(), xp_mods=None,
-             passes=2, progress=None, train=None, session_hrs=8.0):
+             passes=2, progress=None, train=None, session_hrs=8.0, pool="owned", obtainable=None):
     """Best gear you own for `style` against `enemy_ids`, for a goal in GOALS.
     train = only count XP for this skill (and only use stances that train it).
     Method: for every weapon you own of that style (with each sensible ammo
@@ -997,16 +1005,38 @@ def optimise(cd, profile, style, enemy_ids, goal="balanced", prayers=(), extra_m
     Also keeps the pure fastest setup, so the page can show what the goal
     traded away ("fastest" and "tradeoffs" in the result)."""
     levels = player_levels(profile)
-    have = owned_items(cd, profile)
-    wearable = [i for i in have if can_wear(cd, i, profile)]
+    owned = owned_items(cd, profile)
+    # What's being worn now: on a tie the optimiser keeps it (no pointless swaps)
+    worn = {sl: v["item"] for sl, v in ((profile or {}).get("equipment") or {}).items() if v.get("item") in cd.items}
+    # The pool of gear to pick from:
+    #   owned    = your bank + what you're wearing (that you meet the requirements for)
+    #   wearable = anything in the game you meet the requirements for (best-in-slot for now)
+    #   all      = anything in the game, any level (true best-in-slot)
+    if pool == "owned":
+        have = owned
+        candidates = [i for i in have if can_wear(cd, i, profile)]
+    else:
+        have = {i: max(2, owned.get(i, 0)) for i in cd.items}        # assume you could get two (rings)
+        candidates = [i for i in cd.items if pool == "all" or can_wear(cd, i, profile)]
+        # only gear you can actually get (some items have no source in the game yet), or already own
+        if obtainable is not None:
+            candidates = [i for i in candidates if i in owned or i in obtainable]
+        # how long ammo / food last isn't known for gear you don't have, so score on XP (or safety)
+        if goal in ("balanced", "profit", "afk"):
+            goal = "xp"
     by_type = {}
-    for i in wearable:
+    for i in candidates:
         by_type.setdefault(cd.slot_type(i), []).append(i)
     weapons = [i for i in by_type.get("Weapon", []) if cd.weapon_style(i) == style]
     usable_slots = open_slots(cd, profile)
     food = food_plan(cd, profile, 1.0, extra_mods)
     loot = {e: loot_per_kill(cd, cd.gd, e)[2] for e in enemy_ids}
     bank = (profile or {}).get("bank") or {}
+
+    def pref(slot, c):
+        """Tie-breaker when two options score the same: 2 = what you're wearing,
+        1 = any item, 0 = nothing. So gear that doesn't hurt is never taken off."""
+        return 2 if c is not None and worn.get(slot) == c else (1 if c is not None else 0)
 
     def metrics(lo, stance, spell):
         return setup_metrics(cd, profile, levels, lo, stance, spell, prayers, extra_mods, xp_mods, enemy_ids,
@@ -1015,6 +1045,30 @@ def optimise(cd, profile, style, enemy_ids, goal="balanced", prayers=(), extra_m
     def score(lo, stance, spell):
         m = metrics(lo, stance, spell)
         return goal_key(goal, m) if m else (float("-inf"),)
+
+    # Big pools: try only the strongest weapons, and per slot the strongest few
+    # pieces (scored on their own with a good weapon), plus what you're wearing
+    if pool != "owned":
+        def alone(lo_):
+            m_ = metrics(lo_, max(cd.weapon_stances(lo_["Weapon"]), key=lambda st_: score(lo_, st_, None)), None)
+            return goal_key(goal, m_) if m_ else (float("-inf"),)
+        if style != "Magic" and len(weapons) > PRUNE:
+            ranged_ok = [w for w in weapons if not weapon_of(cd.items[w]).get("RequiredAmmoType")
+                         or by_type.get("Ammo") or strip(equipment_of(cd.items[w]).get("AmmoType") or "")]
+            weapons = sorted(ranged_ok, key=lambda w: alone({"Weapon": w}), reverse=True)[:PRUNE]
+        elif len(weapons) > PRUNE:
+            weapons = weapons[:PRUNE * 2]
+        if weapons:
+            base = {"Weapon": weapons[0]}
+            for stype, items in list(by_type.items()):
+                if stype in ("Weapon", "Ammo") or len(items) <= PRUNE:
+                    continue
+                slot = next((sl for sl in usable_slots if SLOT_TYPE.get(sl, sl) == stype), None)
+                if not slot:
+                    continue
+                keep = sorted(items, key=lambda c: alone({**base, slot: c}), reverse=True)[:PRUNE]
+                keep += [w for w in worn.values() if w in items and w not in keep]
+                by_type[stype] = keep
 
     best = fastest = None
     tradeoffs = {}            # slot -> what the fastest pick would have been, when the goal chose otherwise
@@ -1076,10 +1130,11 @@ def optimise(cd, profile, style, enemy_ids, goal="balanced", prayers=(), extra_m
                             if not m:
                                 continue
                             all_m[c] = m
-                            sc = goal_key(goal, m)
+                            sc = (goal_key(goal, m), pref(slot, c))
                             if best_s is None or sc > best_s:
                                 best_c, best_s = c, sc
-                            if fast_m is None or goal_key("xp", m) > goal_key("xp", fast_m):
+                            if fast_m is None or (goal_key("xp", m), pref(slot, c)) > \
+                                    (goal_key("xp", fast_m), pref(slot, fast_c)):
                                 fast_c, fast_m = c, m
                         if best_c is None:
                             lo.pop(slot, None)
@@ -1103,6 +1158,8 @@ def optimise(cd, profile, style, enemy_ids, goal="balanced", prayers=(), extra_m
         best["goal"] = goal
         best["fastest"] = fastest
         best["tradeoffs"] = tradeoffs
+        best["pool"] = pool
+        best["not_owned"] = [i for i in best["loadout"].values() if i not in owned]
     return best
 
 
