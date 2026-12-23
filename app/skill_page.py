@@ -145,13 +145,19 @@ def level_to(skill, skill_rows, me):
                    "Only counts actions that just need levels, not quests or rare drops.")
 
 
+def _panel_last(skill):
+    """The floating Equipment Loadout panel (like the game's). Drawn LAST: it
+    floats on the right through CSS, so where it's drawn doesn't change where it
+    shows, and the rest of the page appears straight away while its "Trying every
+    item..." search runs."""
+    from loadout_ui import loadout_panel
+    loadout_panel(skill)
+
+
 def render(skill):
     setup_page(skill, SKILL_EMOJI.get(skill, "📈"), skill=skill)
     gd, _ = game_data()
     all_rates = mark_used_up(gd, rates())
-    # Floating Equipment Loadout panel on the right (like the game's)
-    from loadout_ui import loadout_panel
-    loadout_panel(skill)
     me, _best = header(skill, [r for r in all_rates if r["skill"] == skill])
     level_to(skill, [r for r in all_rates if r["skill"] == skill], me)
     if skill == "Farming":
@@ -241,6 +247,7 @@ def render(skill):
 
     if not rows:
         st.warning("Nothing matches those filters.")
+        _panel_last(skill)
         sidebar_status()
         st.stop()
 
@@ -358,4 +365,5 @@ def render(skill):
         st.session_state["detail_action"] = rows[picked[0]]["action_id"]
         st.switch_page("views/2_Action_detail.py")
 
+    _panel_last(skill)
     sidebar_status()

@@ -14,6 +14,9 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-23
+### Improved: Skill pages load first
+- The page shows straight away and the Equipment Loadout panel fills in when its search is done, instead of the whole page waiting on it (it could take a while for Hunting)
+
 ### New: 📌 To-do list
 - Pin items and monsters (Database), level goals (a skill's Level to box), shop upgrades and pets, and they show on Home with live progress
 - Items: found yet and the quickest way to get one · Monsters: kills and kills/hr · Level goals: XP and time to go · Shop upgrades: what you still need, or ready to buy · Pets: your odds and time to a 50% chance
