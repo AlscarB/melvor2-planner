@@ -163,7 +163,12 @@ st.header("3. Quest detail")
 pickable = [r for r in rows if r["status"] != "Coming soon"]
 pickable.sort(key=lambda r: (STATUS_ORDER[r["status"]], cat_order.index(r["q"]["category_name"])))
 names = [f"{STATUS_ICON.get(r['status'], '')} {r['q']['name']} ({r['q']['category_name']})" for r in pickable]
-pick = st.selectbox("Quest", range(len(pickable)), format_func=lambda i: names[i])
+want = st.session_state.pop("quest_pick", None)          # from the search box
+if want:
+    hit = next((i for i, x in enumerate(pickable) if x["q"]["id"] == want), None)
+    if hit is not None:
+        st.session_state["quest_pick_i"] = hit
+pick = st.selectbox("Quest", range(len(pickable)), format_func=lambda i: names[i], key="quest_pick_i")
 r = pickable[pick]
 q = r["q"]
 d = r.get("detail_obj") or qs.quest_detail(q, prof, gd, ctx)

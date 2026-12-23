@@ -27,6 +27,9 @@ st.markdown(
     "Load your save and every number uses **your** levels and bonuses."
 )
 
+from search_ui import search_box               # noqa: E402
+search_box("home_search", big=True)
+
 # Latest site update, from CHANGELOG.md
 from planner import changelog as _cl          # noqa: E402 (planner/ is on the path once common runs)
 _latest = _cl.load()

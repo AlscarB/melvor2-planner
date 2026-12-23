@@ -400,7 +400,11 @@ def skill_list():
     skills = (profile() or {}).get("skills", {})
     picked = _selected_skill()
     clicked = None
-    with box.container(key="skill_list"):
+    outer = box.container()
+    with outer:
+        from search_ui import search_box          # global search sits above the skill list
+        search_box()
+    with outer.container(key="skill_list"):
         for group, names in SKILL_GROUPS.items():
             st.markdown(f'<div class="skill-group">{group}</div>', unsafe_allow_html=True)
             for name in names:

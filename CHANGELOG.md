@@ -13,6 +13,12 @@ game version in the title (e.g. "Game data: 0.11.9-alpha.6") and the page
 links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
+## 2026-12-22
+### New: Search
+- One search box at the top of the sidebar on every page (and a big one on Home)
+- Finds skills, planner pages, items, enemies, skill actions, quests, pets, shop purchases and guide topics, even with typos ("oak lg", "gold quiv")
+- Jumps straight there: items open in the Item finder, enemies on Combat's Best enemies tab, quests open on their detail, guide topics on the right page
+
 ## 2026-12-21
 ### New: Guide
 - 10 plain-English topics on how the game works: Getting started, Offline and AFK, Combat basics, Ammo and runes, Slayer, Mastery Guilds, Prayer, Pets, Completion Log and Shop upgrades

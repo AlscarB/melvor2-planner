@@ -110,7 +110,9 @@ def supplies_block(sup, key):
 
 
 tab_gear, tab_enemies, tab_prayers, tab_slayer, tab_dungeons = st.tabs(
-    ["1. Gear optimiser", "2. Best enemies", "3. Prayers", "4. Slayer", "5. Dungeons"])
+    ["1. Gear optimiser", "2. Best enemies", "3. Prayers", "4. Slayer", "5. Dungeons"],
+    # the search box sets this so an enemy search opens on Best enemies (only affects the first tab shown)
+    default=st.session_state.get("combat_tab_default"))
 
 # =====================================================================
 # 1. Gear optimiser
@@ -407,7 +409,18 @@ with tab_enemies:
                                    "stance. Try another stance or style.")
 
             # Drops for one enemy
-            pick = st.selectbox("Drops for", [r["name"] for r in rows])
+            # Coming from the search box: pick that enemy (if it's in the list)
+            want = st.session_state.pop("combat_enemy", None)
+            if want:
+                hit = next((x["name"] for x in rows if x["enemy"] == want), None)
+                if hit:
+                    st.session_state["drops_pick"] = hit
+                else:
+                    raw = cd.enemies.get(want) or {}
+                    st.info(f"**{cb.display(raw) or want}** isn't in the list above with these filters: its area "
+                            "may be locked, it may be a dungeon or quest enemy, or a filter hides it. Try "
+                            "changing the filters.")
+            pick = st.selectbox("Drops for", [r["name"] for r in rows], key="drops_pick")
             r = next(x for x in rows if x["name"] == pick)
             loot = [{"": icon(item_name(i)), "Item": item_name(i), "Per kill": q, "Per hour": q * r["kills_hr"],
                      "GP/hr": round(q * r["kills_hr"] * (gd.items.get(i) or {}).get("sell_gp", 0))}
