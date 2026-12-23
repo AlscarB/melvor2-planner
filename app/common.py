@@ -7,6 +7,7 @@ common.py - shared bits every page of the website uses:
 Streamlit runs each page file top to bottom on every click, so anything slow
 (database reads, rate maths) is cached here and reused.
 """
+import os
 import re
 import sys
 from pathlib import Path
@@ -292,9 +293,86 @@ def farm_setup_box():
 # Display helpers
 # ---------------------------------------------------------------------
 
+# ---------------------------------------------------------------------
+# Game art switch
+# ICON_MODE = "game" in the Streamlit secrets (or ICON_MODE=game in .env on your PC)
+# shows the game's own pictures
+# (made by loader/build_icons.py into app/static/game/); anything else, or no
+# setting, shows the stand-in badges. To turn the art off on the live site:
+# share.streamlit.io -> the app -> Settings -> Secrets -> ICON_MODE = "placeholder",
+# then reboot the app. A picture that's missing falls back to its badge.
+# ---------------------------------------------------------------------
+ART_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "game")
+ART_CREDIT = ("Game art © Games by Malcs / Jagex, used with permission. "
+              "This site is an unofficial fan project.")
+
+
+def _icon_mode():
+    """"game" or "placeholder". Read from the Streamlit secrets (the live site) or,
+    on your PC, from .env (ICON_MODE=game). Anything else means placeholders."""
+    try:
+        mode = st.secrets.get("ICON_MODE")
+    except Exception:          # noqa: BLE001 - no secrets file at all (normal on your PC)
+        mode = None
+    if not mode:
+        from dotenv import load_dotenv
+        load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
+        mode = os.environ.get("ICON_MODE")
+    return str(mode or "placeholder").strip().lower()
+
+
+@st.cache_resource(show_spinner=False)
+def _game_art(version, mode):
+    """The picture lookup (planner/game_art.py), built once per game data version.
+    None when the art is switched off or hasn't been built."""
+    if mode != "game":
+        return None
+    from planner.game_art import GameArt
+    art = GameArt(game_data()[0], ART_DIR, combat_data().enemies)
+    return art if art.available else None
+
+
+def game_art():
+    return _game_art(game_data()[0].version, _icon_mode())
+
+
+def art_on():
+    """True when the game's own pictures are showing."""
+    return game_art() is not None
+
+
 def icon(name, skill=None):
-    """Stand-in icon as an image link Streamlit tables can show."""
+    """The icon for a name (an item, a skill, a skill's action, a monster...):
+    the game's own picture when the art is switched on, otherwise the stand-in badge.
+    Returns an image link that tables (ImageColumn) and <img> tags can both show."""
+    art = game_art()
+    if art:
+        url = art.for_name(name, skill)
+        if url:
+            return url
     return icon_data_uri(name, skill, size=32)
+
+
+def page_title(text, emoji="", art=None):
+    """A page's title. With the game art on and a picture for `art` (a folder path
+    like 'Icons/Combat', or a name like 'GP'), the picture goes in front; otherwise
+    the emoji (if any), exactly as before."""
+    a = game_art()
+    url = None
+    if a and art:
+        url = a.file(art) if "/" in art else a.for_name(art)
+    if url:
+        st.markdown(f'<h1 style="display:flex;align-items:center;gap:12px"><img src="{url}" height="48">'
+                    f'{text}</h1>', unsafe_allow_html=True)
+    else:
+        st.title(f"{emoji} {text}" if emoji else text)
+
+
+def art_for(kind, obj_id):
+    """A bigger picture by game id (('Enemy', 'BogBloomer'), ('Pet', 'Toby'), ('NPC', 'Lira')),
+    or None when the art is off or there isn't one. For headers, not tables."""
+    art = game_art()
+    return art.for_id(kind, obj_id) if art else None
 
 
 def item_name(item_id):
@@ -424,13 +502,28 @@ def skill_list():
     with outer:
         from search_ui import search_box          # global search sits above the skill list
         search_box()
+    art = game_art()
+    if art:
+        # Buttons can only hold text, so the game's skill icons go in with CSS: each
+        # button has its own class (st-key-sk_<Skill>) and gets the icon in front
+        # The label is a flex row (name ... level): line it up from the left and push
+        # only the level right, so the icon sits next to the name instead of spreading out
+        css = (".st-key-skill_list button p{justify-content:flex-start !important;align-items:center}"
+               ".st-key-skill_list button p strong{margin-left:auto}")
+        css += "".join(
+            f'.st-key-sk_{n} button p::before{{content:"";flex:0 0 20px;height:20px;'
+            f'background:url("{url}") center/contain no-repeat}}'
+            for n in sum(SKILL_GROUPS.values(), []) for url in [art.for_name(n, n)] if url)
+        st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
     with outer.container(key="skill_list"):
         for group, names in SKILL_GROUPS.items():
             st.markdown(f'<div class="skill-group">{group}</div>', unsafe_allow_html=True)
             for name in names:
                 row = skills.get(name)
                 level = f" **{row['level']}/99**" if row else ""
-                if st.button(f"{SKILL_EMOJI[name]} {name}{level}", key=f"sk_{name}", width="stretch",
+                has_pic = bool(art and art.for_name(name, name))
+                if st.button(f"{'' if has_pic else SKILL_EMOJI[name] + ' '}{name}{level}", key=f"sk_{name}",
+                             width="stretch",
                              type="primary" if name == picked else "secondary"):
                     clicked = name
                 if row:
@@ -466,7 +559,8 @@ def sidebar_status():
         else:
             st.info("No save loaded: showing base rates. Load one on the Home page.")
         st.caption(f"Game data v{gd.version}. Unofficial fan site, not affiliated with Games by Malcs. "
-                   f"[Report a problem or suggest something]({FEEDBACK_URL})")
+                   + (ART_CREDIT.split(".")[0] + ". " if art_on() else "")
+                   + f"[Report a problem or suggest something]({FEEDBACK_URL})")
 
 
 def pretty_stat(name):

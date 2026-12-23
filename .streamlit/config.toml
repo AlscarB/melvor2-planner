@@ -11,6 +11,7 @@ linkColor = "#f0c860"
 
 [server]
 maxUploadSize = 20                  # MB; saves are ~150 KB
+enableStaticServing = true          # serves app/static/ (the game art, when it's switched on)
 
 [browser]
 gatherUsageStats = false

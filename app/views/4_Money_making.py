@@ -15,7 +15,7 @@ import re
 import pandas as pd
 import streamlit as st
 
-from common import combat_data, combat_setup
+from common import page_title, combat_data, combat_setup
 from common import (setup_page, sidebar_status, game_data, rates, profile, gp, need_save_note,
                     item_sources, farm_setup_box, rank_overrides, farm_plot_counts, _save_token)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
@@ -24,7 +24,7 @@ from planner.bonus_engine import my_ranch
 
 setup_page("Money making", "💰")
 gd, _ = game_data()
-st.title("Money making")
+page_title("Money making", art="GP")
 need_save_note()
 prof = profile()
 

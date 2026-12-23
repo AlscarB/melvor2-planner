@@ -9,6 +9,10 @@ MelvorExtract/
 *.pck
 Data/
 
+# Game art made by loader/build_icons.py. Kept OFF GitHub until Games by Malcs
+# says it's OK to publish. To publish it then: delete these two lines and commit app/static/game.
+app/static/game/
+
 # Python
 .venv/
 __pycache__/

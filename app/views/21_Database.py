@@ -11,8 +11,9 @@ The facts come from planner/database.py.
 import pandas as pd
 import streamlit as st
 
+from common import page_title
 from common import (setup_page, sidebar_status, game_data, profile, rates, item_sources, combat_data,
-                    pretty_stat, SKILL_EMOJI, query)
+                    pretty_stat, SKILL_EMOJI, query, art_for, art_on, icon)
 from planner import database as dbx, combat as cb
 from planner import drop_time as dt, hunt_target as ht
 from planner.progress import task_text
@@ -21,7 +22,7 @@ setup_page("Database", "📚")
 gd, _ = game_data()
 cd = combat_data()
 prof = profile()
-st.title("📚 Database")
+page_title("Database", "📚", art="Icons/Bank")
 st.caption("Every monster and item in the game. Pick one to see everything about it. Each one has its own link "
            "you can share.")
 
@@ -174,7 +175,12 @@ if kind == "Monsters":
         f = dbx.monster_facts(cd, gd, eid)
         with st.container(border=True):
             h1, h2 = st.columns([5, 1])
-            h1.header(f"💀 {f['name']}")
+            pic = art_for("Enemy", eid)               # the game's picture, when the art is on
+            if pic:
+                h1.markdown(f'<h2 style="display:flex;align-items:center;gap:14px"><img src="{pic}" height="96">'
+                            f'{f["name"]}</h2>', unsafe_allow_html=True)
+            else:
+                h1.header(f"💀 {f['name']}")
             if h2.button("✕ Close", key="m_close"):
                 st.session_state.pop("db_monster", None)
                 st.query_params.clear()
@@ -314,7 +320,11 @@ if kind == "Items":
         it = gd.items[iid]
         with st.container(border=True):
             h1, h2 = st.columns([5, 1])
-            h1.header(f"📦 {it['name']}")
+            if art_on():
+                h1.markdown(f'<h2 style="display:flex;align-items:center;gap:14px"><img src="{icon(it["name"])}" '
+                            f'height="64">{it["name"]}</h2>', unsafe_allow_html=True)
+            else:
+                h1.header(f"📦 {it['name']}")
             if h2.button("✕ Close", key="i_close"):
                 st.session_state.pop("db_item", None)
                 st.query_params.clear()

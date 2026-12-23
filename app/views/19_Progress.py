@@ -8,7 +8,7 @@ All the maths is in planner/progress.py. This file only draws it.
 import pandas as pd
 import streamlit as st
 
-from common import guide_link
+from common import page_title, guide_link
 from common import (setup_page, sidebar_status, game_data, rates, profile, item_sources,
                     open_skill, SKILL_EMOJI)
 from skill_page import mark_used_up, limited, _hrs
@@ -18,7 +18,7 @@ from planner import progress as pg, quests as qu, pets as pe
 setup_page("Progress", "🏆")
 gd, _ = game_data()
 prof = profile()
-st.title("🏆 Progress")
+page_title("Progress", "🏆", art="Icons/CompletionLog")
 guide_link("completion_log", "How the Completion Log works")
 
 if not prof:

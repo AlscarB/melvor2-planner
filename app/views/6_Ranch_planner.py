@@ -10,13 +10,13 @@ training), so it gets its own page instead of a row in Skill rates.
 import pandas as pd
 import streamlit as st
 
-from common import setup_page, sidebar_status, game_data, profile, rank_overrides, icon, item_name, gp
+from common import page_title, setup_page, sidebar_status, game_data, profile, rank_overrides, icon, item_name, gp
 # planner/ is importable once common.py has run (it adds the project folder to the path)
 from planner.bonus_engine import my_ranch, ranch_animals
 
 setup_page("Ranch planner", "🐄")
 gd, _ = game_data()
-st.title("Ranch planner")
+page_title("Ranch planner", art="Icons/Ranching")
 st.caption("Ranching runs in the background while you train other skills, so its XP is on top of "
            "everything else. Every hour each animal gives XP and products x its **happiness**, and eats.")
 

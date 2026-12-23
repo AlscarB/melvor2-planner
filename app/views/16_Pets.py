@@ -5,9 +5,9 @@ or 90% chance takes at your best XP rate. Maths in planner/pets.py.
 import pandas as pd
 import streamlit as st
 
-from common import guide_link
+from common import page_title, guide_link
 from common import (setup_page, sidebar_status, game_data, rates, profile, need_save_note, item_sources,
-                    pretty_stat, SKILL_EMOJI)
+                    pretty_stat, SKILL_EMOJI, art_on, icon)
 from skill_page import mark_used_up, limited
 # planner/ is importable once common.py has run (it adds the project folder to the path)
 from planner import pets as pe
@@ -15,7 +15,7 @@ from planner import pets as pe
 setup_page("Pets", "🐾")
 gd, _ = game_data()
 prof = profile()
-st.title("🐾 Pets")
+page_title("Pets", "🐾", art="Woody")
 guide_link("pets", "How this works")
 need_save_note()
 st.caption("Every skill has a pet. Each time you gain XP in that skill the game rolls a chance of "
@@ -74,6 +74,7 @@ def hrs(h):
 def table(rs):
     rs = sorted(rs, key=lambda r: (bool(r["found"]), r["hrs50"] if r["hrs50"] else 1e12))
     return pd.DataFrame([{
+        **({"": icon(r["name"])} if art_on() else {}),          # the pet's picture, when the game art is on
         "Pet": r["name"], "Skill": f"{SKILL_EMOJI.get(r['skill'], '')} {r['skill']}",
         "Found": "✅" if r["found"] else ("❌" if r["found"] is False else "?"),
         "Bonus": bonus_text(r["bonus"]),
@@ -86,7 +87,8 @@ def table(rs):
 
 st.dataframe(table(normal), hide_index=True, width="stretch", height=36 * (len(normal) + 1) + 4,
              column_config={"Your XP": st.column_config.NumberColumn(format="localized"),
-                            "Bonus": st.column_config.TextColumn(width="large")})
+                            "Bonus": st.column_config.TextColumn(width="large"),
+                            "": st.column_config.ImageColumn(width="small")})
 _left = [r for r in normal if not r["found"]]
 if _left:
     from pins_ui import pin_button

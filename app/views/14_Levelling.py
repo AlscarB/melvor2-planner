@@ -15,7 +15,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from common import guide_link
+from common import page_title, guide_link
 from common import (setup_page, sidebar_status, game_data, rates, profile, need_save_note, item_sources,
                     combat_data, combat_setup, farm_plot_counts, rank_overrides, open_skill, SKILL_EMOJI,
                     SKILL_GROUPS, _save_token)
@@ -27,7 +27,7 @@ from planner.bonus_engine import my_ranch
 
 setup_page("Levelling path", "🧭")
 gd, _ = game_data()
-st.title("🧭 Most efficient levelling path")
+page_title("Most efficient levelling path", "🧭", art="Icons/SkillIcon")
 need_save_note()
 prof = profile()
 if not prof:

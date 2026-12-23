@@ -6,16 +6,28 @@ really does to your rates, which to buy first, and the total shopping list
 import pandas as pd
 import streamlit as st
 
-from common import guide_link
+from common import page_title, guide_link
 from common import (setup_page, sidebar_status, game_data, rates, profile, need_save_note, item_sources, gp,
-                    farm_setup, rank_overrides, _save_token, _STAMP, _shop_and_quests, SKILL_EMOJI)
+                    farm_setup, rank_overrides, _save_token, _STAMP, _shop_and_quests, SKILL_EMOJI,
+                    art_on, art_for)
+from common import icon as pic_of          # 'icon' is used below for emoji, so a different name
 # planner/ is importable once common.py has run (it adds the project folder to the path)
 from planner import shop_plan as sp
+
+# Picture column for the tables (only when the game art is switched on: app/common.py)
+IMG = {"": st.column_config.ImageColumn(width="small")}
+
+
+def pic(u):
+    """The upgrade's picture column, only when the game art is on (else no column)."""
+    return {"": art_for("ShopPurchase", u["id"]) or pic_of(u["name"])} if art_on() else {}
+
+
 
 setup_page("Shop upgrades", "🛒")
 gd, limited = game_data()
 prof = profile()
-st.title("🛒 Shop upgrades")
+page_title("Shop upgrades", "🛒", art="Icons/Shop")
 guide_link("shop_upgrades", "How this works")
 need_save_note()
 if not prof:
@@ -111,13 +123,14 @@ def item_table(rs, key, qty=None):
     """One group's table. qty overrides 'Needed' (for the per-upgrade view)."""
     rs = sorted(rs, key=lambda r: -(r["hours"] or 0))
     df = pd.DataFrame([{
+        **({"": pic_of(r["name"])} if art_on() else {}),
         "Item": r["name"], "Needed": qty(r) if qty else r["need"], "You have": r["have"],
         "Still to get": r["left"], "Hours to make": round(r["hours"], 1) if r["hours"] is not None else None,
         "Also levels": ", ".join(s_ for s_ in r["skills"].split(", ") if s_ and s_ != r["made_by"])[:60] or "-",
     } for r in rs])
     ev = st.dataframe(df, hide_index=True, width="stretch", key=key, on_select="rerun",
                       selection_mode="single-row", height=min(38 * (len(df) + 1) + 4, 400),
-                      column_config={"Needed": st.column_config.NumberColumn(format="localized"),
+                      column_config={**IMG, "Needed": st.column_config.NumberColumn(format="localized"),
                                      "You have": st.column_config.NumberColumn(format="localized"),
                                      "Still to get": st.column_config.NumberColumn(format="localized"),
                                      "Hours to make": st.column_config.NumberColumn(
@@ -171,12 +184,12 @@ def mini(us, extra=None):
         st.caption("Nothing here with these filters.")
         return
     st.dataframe(pd.DataFrame([{
-        "Upgrade": u["name"], "Skill": u["category"], "Worth": pct(u["xp_pct"]),
+        **pic(u), "Upgrade": u["name"], "Skill": u["category"], "Worth": pct(u["xp_pct"]),
         "GP worth": pct(u["gp_pct"]), "Costs": cost_text(u), "Effort": hrs(u["effort_hrs"]),
         "Gives": u["gives"], **(extra(u) if extra else {}),
     } for u in us[:25]]), hide_index=True, width="stretch",
         column_config={"Costs": st.column_config.TextColumn(width="medium"),
-                       "Gives": st.column_config.TextColumn(width="large")})
+                       "Gives": st.column_config.TextColumn(width="large"), **IMG})
 
 
 with t1:
@@ -207,12 +220,12 @@ if _up:
 order = {"buy": 0, "almost": 1, "locked": 2}
 full = sorted(shown, key=lambda u: (order[u["status"]], -(u["xp_pct"] or 0)))
 st.dataframe(pd.DataFrame([{
-    "Upgrade": u["name"], "Skill": u["category"], "Section": u["sub"], "Status": STATUS[u["status"]],
+    **pic(u), "Upgrade": u["name"], "Skill": u["category"], "Section": u["sub"], "Status": STATUS[u["status"]],
     "Needs": u["needs"] or "-", "Worth": pct(u["xp_pct"]), "GP worth": pct(u["gp_pct"]),
     "Costs": cost_text(u), "Effort": hrs(u["effort_hrs"]), "Gives": u["gives"],
 } for u in full]), hide_index=True, width="stretch", height=520,
     column_config={"Costs": st.column_config.TextColumn(width="medium"),
-                   "Gives": st.column_config.TextColumn(width="large")})
+                   "Gives": st.column_config.TextColumn(width="large"), **IMG})
 st.caption("**Not rated** means it doesn't change your best action's numbers (it may help other actions, "
            "unlock something, or be a bank / combat upgrade). Values use your bonuses today.")
 

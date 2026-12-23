@@ -16,6 +16,7 @@ import re
 import pandas as pd
 import streamlit as st
 
+from common import page_title
 from common import (setup_page, sidebar_status, game_data, rates, profile, icon, item_name, gp,
                     need_save_note, item_sources)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
@@ -23,7 +24,7 @@ from planner import combat as cb, sources as so
 
 setup_page("Item finder", "🔎")
 gd, _ = game_data()
-st.title("Item finder")
+page_title("Item finder", art="Icons/Bank")
 need_save_note()
 prof = profile()
 bank = (prof or {}).get("bank", {})

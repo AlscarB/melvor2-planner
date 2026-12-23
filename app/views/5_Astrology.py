@@ -5,11 +5,11 @@ you could unlock next against YOUR rates and ranks them by how much they help.
 import pandas as pd
 import streamlit as st
 
-from common import setup_page, sidebar_status, pretty_stat, game_data, query, profile, rank_overrides, rates, be, icon
+from common import page_title, setup_page, sidebar_status, pretty_stat, game_data, query, profile, rank_overrides, rates, be, icon
 
 setup_page("Astrology", "✨")
 gd, limited = game_data()
-st.title("Astrology")
+page_title("Astrology", art="Icons/Astrology")
 
 # ---------------------------------------------------------------------
 # 1. Node advisor (needs a save)

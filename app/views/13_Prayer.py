@@ -13,7 +13,7 @@ The maths is in planner/prayer.py (formulas from the game's code).
 import pandas as pd
 import streamlit as st
 
-from common import guide_link
+from common import page_title, guide_link
 from common import (setup_page, sidebar_status, game_data, rates, profile, gp, need_save_note,
                     item_sources, combat_data, combat_setup, rank_overrides, SKILL_EMOJI)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
@@ -24,7 +24,7 @@ setup_page("Prayer", "✨")
 gd, _ = game_data()
 cd = combat_data()
 prof = profile()
-st.title(f"{SKILL_EMOJI['Prayer']} Prayer")
+page_title("Prayer", SKILL_EMOJI["Prayer"], art="Icons/Prayer")
 guide_link("prayer", "How this works")
 need_save_note()
 

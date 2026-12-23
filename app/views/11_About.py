@@ -4,11 +4,15 @@ and what isn't covered yet.
 """
 import streamlit as st
 
-from common import setup_page, sidebar_status, game_data, query
+from common import setup_page, sidebar_status, game_data, query, art_on, ART_CREDIT
 
 setup_page("About", "ℹ️")
 gd, _ = game_data()
 st.title("About")
+
+ART_TEXT = (ART_CREDIT + " All game artwork belongs to its owners."
+            if art_on() else
+            "The icons here are placeholders. Real game art will only be used with permission from Games by Malcs.")
 
 st.markdown(f"""
 **Melvor Idle 2 Planner** is a free, unofficial fan tool. It is not made by, endorsed by
@@ -44,8 +48,7 @@ it's great.
 - Random Astrology and Firemaking events
 
 ### Icons
-The icons here are placeholders. Real game art will only be used with permission
-from Games by Malcs.
+{ART_TEXT}
 
 ### Source code
 Built by Alscar. Source on [GitHub](https://github.com/AlscarB/melvor2-planner).

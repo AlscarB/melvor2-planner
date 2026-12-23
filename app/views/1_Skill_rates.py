@@ -9,11 +9,11 @@ working. Each skill's own page is drawn by app/skill_page.py.)
 import pandas as pd
 import streamlit as st
 
-from common import setup_page, sidebar_status, rates, profile, need_save_note, open_skill, SKILL_EMOJI, game_data
+from common import page_title, setup_page, sidebar_status, rates, profile, need_save_note, open_skill, SKILL_EMOJI, game_data
 from skill_page import xp_for, _hrs, mark_used_up, limited
 
 setup_page("All skills", "📈")
-st.title("All skills")
+page_title("All skills", art="Icons/SkillIcon")
 need_save_note()
 st.caption("The fastest XP and best GP you can do right now in each skill. "
            "Click a row to open that skill's page with every action ranked.")

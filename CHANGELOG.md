@@ -14,6 +14,11 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-23
+### New: Game art switch (off for now)
+- The site can show the game's own pictures: item and action icons, monsters, pets, shop upgrades, skill icons in the sidebar and page titles, and the NPCs you meet in each quest
+- One switch turns it on or off for the whole site (ICON_MODE), and anything without a picture keeps its stand-in badge
+- It stays on the stand-in icons until Games by Malcs says the art can be used
+
 ### New: Hunt for a target
 - On the Hunting page: pick an animal, the item you want and how many, and see the catches, traps, bait and time it takes on average and for 9 in 10 players, with how many traps you have and how many you're short
 - Points out when the trapless version of an animal gets it with no traps (and whether it's quicker)

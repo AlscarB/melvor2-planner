@@ -14,14 +14,15 @@ The logic is in planner/quests.py. Quest dialogue is left out on purpose
 import pandas as pd
 import streamlit as st
 
+from common import page_title
 from common import (setup_page, sidebar_status, game_data, rates, profile, rank_overrides, query, icon,
-                    need_save_note, item_sources)
+                    need_save_note, item_sources, game_art)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
 from planner import quests as qs
 
 setup_page("Quests", "📜")
 gd, _ = game_data()
-st.title("Quests")
+page_title("Quests", art="Icons/Quests")
 st.caption("Times are estimates at your current rates. They're rough for anything only available during "
            "the quest itself.")
 need_save_note()
@@ -179,6 +180,14 @@ st.markdown(f"**{q['category_name']}** · {STATUS_ICON.get(r['status'], '')} {r[
 desc = q["raw"].get("Description") or ""
 if desc:
     st.caption(qs._clean(desc))
+# Who you meet: NPC portraits, only when the game art is switched on
+_art = game_art()
+_npcs = _art.quest_npcs(q["id"]) if _art else []
+if _npcs:
+    st.markdown('<div style="display:flex;gap:14px;flex-wrap:wrap;margin:4px 0 10px">' + "".join(
+        f'<div style="text-align:center;width:84px"><img src="{url}" width="72" style="border-radius:8px">'
+        f'<div style="font-size:0.8rem;opacity:.85">{name}</div></div>' for _, name, url in _npcs)
+        + "</div>", unsafe_allow_html=True)
 
 left, right = st.columns([3, 2])
 with left:
