@@ -100,14 +100,15 @@ def query(sql: str, params: tuple = ()) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------
-# The visitor's save (lives only in their session, never stored)
+# The visitor's save (in their session; a copy can stay in THEIR browser,
+# see browser_save.py; never stored on the server)
 # ---------------------------------------------------------------------
 
 def profile():
     """The loaded save, or None if the visitor hasn't uploaded one.
 
     The raw save bytes are kept in the session too (still only in this
-    visitor's session, never stored). When the planner code changes (an
+    visitor's session, never stored on the server). When the planner code changes (an
     update was pushed), the save is read again with the new code, so new
     fields like quest progress show up without loading the save again."""
     raw = st.session_state.get("save_raw")
@@ -140,12 +141,31 @@ def save_profile():
     return st.session_state.get("profile")
 
 
-def remember_save(raw: bytes):
-    """Read a save and keep its raw bytes for re-reading after updates."""
+def remember_save(raw: bytes, store: bool = True):
+    """Read a save and keep its raw bytes for re-reading after updates.
+    store=True also keeps a copy in the visitor's own browser (browser_save.py)
+    so it's still there next visit; False when it just came FROM the browser."""
     from planner.save_reader import read_save_bytes
     st.session_state["profile"] = read_save_bytes(raw)
     st.session_state["save_raw"] = raw
     st.session_state["_save_parsed_with"] = _STAMP["version"]
+    for k in ("_rates", "_rates_key", "_try_key"):          # anything worked out from the old save
+        st.session_state.pop(k, None)
+    if store:
+        import browser_save
+        total = sum(sk["level"] for sk in st.session_state["profile"]["skills"].values())
+        browser_save.queue_save(raw, total)
+        st.session_state["save_meta"] = {"total_level": total, "source": "upload"}
+
+
+def forget_save():
+    """Drop the save from this session AND from the browser."""
+    import browser_save
+    for k in ("profile", "save_raw", "rank_overrides", "_loaded_name", "_rates", "_rates_key",
+              "_try_key", "_try_profile", "loadout_try"):
+        st.session_state.pop(k, None)
+    st.session_state["_bs_forgot"] = True
+    browser_save.queue_clear()
 
 
 def rank_overrides():
@@ -428,7 +448,15 @@ def sidebar_status():
         p = profile()
         if p:
             total = sum(s["level"] for s in p["skills"].values())
-            st.success(f"Save loaded: total level {total:,}")
+            meta = st.session_state.get("save_meta") or {}
+            if meta.get("when"):
+                st.success(f"💾 Save from {meta['when']}: total level {total:,}. "
+                           "Remembered in this browser.")
+            else:
+                st.success(f"Save loaded: total level {total:,}")
+            if st.session_state.get("_bs_error"):
+                st.caption("Couldn't keep a copy in this browser (storage full or turned off), "
+                           "so you'll need to load it again next time.")
             tries = st.session_state.get("loadout_try") or {}
             if tries:
                 st.warning("Trying a new loadout in: " + ", ".join(sorted(tries)) + ". Rates everywhere use it.")

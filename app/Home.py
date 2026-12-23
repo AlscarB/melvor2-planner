@@ -64,4 +64,7 @@ PAGES["Skills"] = list(common.SKILL_PAGES.values())
 page = st.navigation(PAGES, position="top")
 # The skill list goes here; each page fills it in last (common.sidebar_status)
 common._SIDEBAR["slot"] = st.sidebar.empty()
+# Your save, remembered in your own browser between visits (app/browser_save.py)
+import browser_save                                 # noqa: E402
+browser_save.sync()
 page.run()

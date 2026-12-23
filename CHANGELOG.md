@@ -13,6 +13,13 @@ game version in the title (e.g. "Game data: 0.11.9-alpha.6") and the page
 links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
+## 2026-12-23
+### New: Your save is remembered
+- Load your save once and it's still there next time: the planner loads it automatically when you come back
+- The copy is kept in your own browser's storage, never on the server, and stays until you load a newer save or press Forget my save
+- The sidebar shows the date of the save you're using, so you know when it's time to load a fresh one
+- Untick "Remember my save on this browser" on a shared computer
+
 ## 2026-12-22
 ### New: Search
 - One search box at the top of the sidebar on every page (and a big one on Home)

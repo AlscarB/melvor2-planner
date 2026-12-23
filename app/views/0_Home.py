@@ -3,7 +3,8 @@ r"""
 draws the top bar and runs whichever page you're on).
 
 Visitors load their save here (upload the .sav file or paste the save
-string). It's read in memory for their session only and never stored.
+string). It's read in memory for their session only and never stored on the server; with
+"Remember my save" ticked a copy stays in their own browser (app/browser_save.py).
 Then they can correct their Mastery Guild ranks if our estimate is off.
 
 Run locally (PowerShell, project folder, venv active):
@@ -14,6 +15,7 @@ import streamlit as st
 
 import base64
 
+from common import forget_save
 from common import (setup_page, sidebar_status, game_data, profile, rank_overrides, icon, gp, be, SITE_NAME,
                     remember_save, FEEDBACK_URL)
 
@@ -64,43 +66,65 @@ with st.container(border=True):
 # 1. Load a save
 # ---------------------------------------------------------------------
 st.header("1. Load your save")
+p = profile()
+meta = st.session_state.get("save_meta") or {}
+if p and meta.get("source") == "browser" and meta.get("when"):
+    st.success(f"💾 Using your save from **{meta['when']}** (total level {meta.get('total_level', 0):,}), "
+               "remembered in this browser. Load a newer one below whenever you like.")
 st.markdown(
-    '<p class="muted">Your save is read in your browser session only. It is never stored or shared, '
-    "and closing the tab forgets it.</p>", unsafe_allow_html=True)
+    '<p class="muted">Your save is only read in your own browser session and is never sent to or stored on '
+    "our server. With <b>Remember my save</b> ticked, a copy stays in this browser's own storage until you "
+    "load a newer save or press Forget.</p>", unsafe_allow_html=True)
 
-tab_file, tab_text = st.tabs(["Upload .sav file", "Paste save string"])
-with tab_file:
-    st.caption(r"On Windows (Steam) saves are in "
-               r"`%AppData%\Games By Malcs\Melvor Idle 2\steam\<your id>\saves`")
-    upload = st.file_uploader("Save file", type=["sav"], label_visibility="collapsed")
-    if upload is not None and st.session_state.get("_loaded_name") != upload.name + str(upload.size):
-        try:
-            remember_save(upload.getvalue())
-            st.session_state["_loaded_name"] = upload.name + str(upload.size)
-            st.session_state["rank_overrides"] = {}
-        except Exception as e:  # noqa: BLE001
-            st.error(f"Couldn't read that save ({e}). Is it a Melvor Idle 2 .sav file?")
-with tab_text:
-    st.caption("In the game: the ☰ menu at the top right (next to Character) → Copy Save String to Clipboard.")
-    text = st.text_area("Save string", height=120, placeholder="Paste the save string here...",
-                        label_visibility="collapsed")
-    # Not disabled while empty: a pasted value only reaches the app when the box loses
-    # focus, so a disabled button would swallow the first click.
-    if st.button("Load save string"):
-        if not text.strip():
-            st.warning("Paste your save string into the box first.")
-        else:
+
+def _remember_changed():
+    """Unticked: wipe the copy in this browser now. Ticked: keep the current save."""
+    import browser_save
+    if not st.session_state.get("remember_save", True):
+        browser_save.queue_clear()
+    elif st.session_state.get("save_raw") is not None:
+        browser_save.queue_save(st.session_state["save_raw"],
+                                sum(sk["level"] for sk in st.session_state["profile"]["skills"].values()))
+
+
+st.checkbox("Remember my save on this browser", value=True, key="remember_save", on_change=_remember_changed,
+            help="Untick on a shared or public computer.")
+
+with st.expander("Load a newer save" if p else "Load your save", expanded=not p):
+    tab_file, tab_text = st.tabs(["Upload .sav file", "Paste save string"])
+    with tab_file:
+        st.caption(r"On Windows (Steam) saves are in "
+                   r"`%AppData%\Games By Malcs\Melvor Idle 2\steam\<your id>\saves`")
+        upload = st.file_uploader("Save file", type=["sav"], label_visibility="collapsed")
+        if upload is not None and st.session_state.get("_loaded_name") != upload.name + str(upload.size):
             try:
-                # Same file as the .sav, just written out as base64 text
-                remember_save(base64.b64decode("".join(text.split())))
+                remember_save(upload.getvalue())
+                st.session_state["_loaded_name"] = upload.name + str(upload.size)
                 st.session_state["rank_overrides"] = {}
+                st.rerun()                     # so the browser gets its copy straight away
             except Exception as e:  # noqa: BLE001
-                st.error(f"Couldn't read that save string ({e}).")
+                st.error(f"Couldn't read that save ({e}). Is it a Melvor Idle 2 .sav file?")
+    with tab_text:
+        st.caption("In the game: the ☰ menu at the top right (next to Character) → Copy Save String to Clipboard.")
+        text = st.text_area("Save string", height=120, placeholder="Paste the save string here...",
+                            label_visibility="collapsed")
+        # Not disabled while empty: a pasted value only reaches the app when the box loses
+        # focus, so a disabled button would swallow the first click.
+        if st.button("Load save string"):
+            if not text.strip():
+                st.warning("Paste your save string into the box first.")
+            else:
+                try:
+                    # Same file as the .sav, just written out as base64 text
+                    remember_save(base64.b64decode("".join(text.split())))
+                    st.session_state["rank_overrides"] = {}
+                    st.rerun()
+                except Exception as e:  # noqa: BLE001
+                    st.error(f"Couldn't read that save string ({e}).")
 
 p = profile()
-if p and st.button("Forget my save"):
-    for k in ("profile", "rank_overrides", "_loaded_name", "_rates", "_rates_key"):
-        st.session_state.pop(k, None)
+if p and st.button("Forget my save", help="Removes it from this session and from this browser."):
+    forget_save()
     st.rerun()
 
 if not p:

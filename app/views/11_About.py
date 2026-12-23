@@ -35,7 +35,7 @@ it's great.
 - **Money making**: GP per hour you're actively playing. Crafting chains include the time to
   gather every ingredient yourself. Farming, the grain mill and the ranch are passive (per hour
   of real time) and stack on top.
-- Your save is read in memory for your session only. It's never stored or shared.
+- Your save is read in memory for your session only, and never stored on or sent to the server. If you tick **Remember my save**, a copy stays in your own browser's storage until you load a newer one or press Forget.
 
 ### Not covered yet
 - Some enemies' special attacks and effects (marked † on the Combat page)
