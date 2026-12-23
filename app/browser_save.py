@@ -31,9 +31,11 @@ import uuid
 import streamlit as st
 
 STORE_KEY = "mi2planner.save.v1"            # the localStorage key (bump if the format changes)
+PINS_KEY = "mi2planner.pins.v1"             # the 📌 To-do list (app/pins_ui.py)
 
 _JS = """
 const KEY = "%s";
+const PINS = "%s";
 export default function (component) {
   const { data, setStateValue } = component;
 
@@ -43,6 +45,21 @@ export default function (component) {
     let stored = null;
     try { stored = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { stored = null; }
     setStateValue("stored", stored || { none: true });
+    let pins = [];
+    try { pins = JSON.parse(localStorage.getItem(PINS) || "[]"); } catch (e) { pins = []; }
+    setStateValue("pins", { list: Array.isArray(pins) ? pins : [] });
+  }
+
+  // Pins: write the whole list when it changes (own nonce, own acknowledgement)
+  const pc = data && data.pins;
+  if (pc && pc.nonce && window.__mi2PinsDone !== pc.nonce) {
+    window.__mi2PinsDone = pc.nonce;
+    try {
+      localStorage.setItem(PINS, JSON.stringify(pc.list || []));
+      setStateValue("pins_ack", { nonce: pc.nonce, ok: true });
+    } catch (e) {
+      setStateValue("pins_ack", { nonce: pc.nonce, ok: false, error: String(e) });
+    }
   }
 
   // Ctrl+K (Cmd+K on a Mac) anywhere: jump to the search box (set up once per page load)
@@ -79,7 +96,7 @@ export default function (component) {
     }
   }
 }
-""" % STORE_KEY
+""" % (STORE_KEY, PINS_KEY)
 
 _component = None
 
@@ -142,7 +159,20 @@ def sync():
         except Exception:                      # noqa: BLE001 - a broken copy: forget it
             queue_clear()
 
-    # 3. the component itself (0 height, nothing visible)
+    # 3. pins: load once from the browser; stop sending a write once it's confirmed
+    if "pins" not in st.session_state and state.get("pins") is not None:
+        st.session_state["pins"] = list((state.get("pins") or {}).get("list") or [])
+    pcmd, pack = st.session_state.get("_pins_cmd"), state.get("pins_ack") or {}
+    if pcmd and pack.get("nonce") == pcmd["nonce"]:
+        st.session_state.pop("_pins_cmd", None)
+
+    # 4. the component itself (0 height, nothing visible)
     with st.container(key="bs_holder", height=1, border=False):
-        _comp()(key="browser_save", data={"cmd": st.session_state.get("_bs_cmd")},
-                on_stored_change=_noop, on_ack_change=_noop)
+        _comp()(key="browser_save", data={"cmd": st.session_state.get("_bs_cmd"),
+                                          "pins": st.session_state.get("_pins_cmd")},
+                on_stored_change=_noop, on_ack_change=_noop, on_pins_change=_noop, on_pins_ack_change=_noop)
+
+
+def queue_pins(pins):
+    """Ask the browser to keep this pin list."""
+    st.session_state["_pins_cmd"] = {"nonce": uuid.uuid4().hex, "list": list(pins)}

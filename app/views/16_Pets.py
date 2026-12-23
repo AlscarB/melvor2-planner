@@ -87,6 +87,16 @@ def table(rs):
 st.dataframe(table(normal), hide_index=True, width="stretch", height=36 * (len(normal) + 1) + 4,
              column_config={"Your XP": st.column_config.NumberColumn(format="localized"),
                             "Bonus": st.column_config.TextColumn(width="large")})
+_left = [r for r in normal if not r["found"]]
+if _left:
+    from pins_ui import pin_button
+    pa, pb = st.columns([3, 2])
+    _pick = pa.selectbox("📌 Pin a pet to your To-do", _left, format_func=lambda r: f"{r['name']} ({r['skill']})",
+                         index=None, placeholder="Pick a pet", key="pet_pin_pick")
+    if _pick:
+        with pb:
+            st.write("")
+            pin_button("pet", _pick["id"], key="pet_pin_btn")
 st.caption("Sorted by the quickest chance first. **Chance by now** assumes every XP in your save counted "
            "toward the roll. Combat skills use your best Safe or Needs food enemy with your current gear. "
            + (combat_note or ""))

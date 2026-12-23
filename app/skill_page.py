@@ -135,6 +135,9 @@ def level_to(skill, skill_rows, me):
                     "(something besides your level is blocking the next ones).")
         else:
             st.metric(f"Level {me['level']} → {target}", _hrs(hours))
+        from pins_ui import pin_button
+        pin_button("level", skill, key=f"pin_lvl_{skill}", extra={"target": int(target)},
+                   label=f"📌 Pin 'level {target}' to To-do")
         if steps:
             st.dataframe(pd.DataFrame([{"Levels": f"{a_} → {b_}", "Train": n, "XP/hr": round(x)}
                                        for a_, b_, n, x in steps]), hide_index=True, width="stretch")

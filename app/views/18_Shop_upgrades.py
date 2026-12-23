@@ -195,6 +195,15 @@ with t3:
 # 3. Every upgrade
 # ---------------------------------------------------------------------
 st.header("3. Every upgrade")
+from pins_ui import pin_button                       # noqa: E402
+_sa, _sb = st.columns([3, 2])
+_up = _sa.selectbox("📌 Pin an upgrade to your To-do (it shows what you still need on Home)", ups,
+                    format_func=lambda u: f"{u['name']} ({u['category']})", index=None,
+                    placeholder="Pick an upgrade", key="shop_pin_pick")
+if _up:
+    with _sb:
+        st.write("")
+        pin_button("shop", _up["id"], key="shop_pin_btn")
 order = {"buy": 0, "almost": 1, "locked": 2}
 full = sorted(shown, key=lambda u: (order[u["status"]], -(u["xp_pct"] or 0)))
 st.dataframe(pd.DataFrame([{

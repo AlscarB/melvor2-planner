@@ -14,6 +14,11 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-23
+### New: 📌 To-do list
+- Pin items and monsters (Database), level goals (a skill's Level to box), shop upgrades and pets, and they show on Home with live progress
+- Items: found yet and the quickest way to get one · Monsters: kills and kills/hr · Level goals: XP and time to go · Shop upgrades: what you still need, or ready to buy · Pets: your odds and time to a 50% chance
+- Pins are kept in your browser like your save, so they're still there next visit
+
 ### New: Home dashboard
 - With a save loaded, Home shows what you were doing when you saved: skilling (XP/hr, GP/hr, time to next level, how long your ingredients last) or combat (kills/hr, GP/hr, XP/hr, how long your food lasts, Slayer task progress and time left)
 - Account at a glance: total level and XP, Completion %, collection, shop upgrades bought and how many you can buy now, pets, closest Mastery Guild rank, most trained skill

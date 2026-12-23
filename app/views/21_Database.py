@@ -194,6 +194,8 @@ if kind == "Monsters":
                     for t in g["tasks"][:5]:
                         st.markdown(f"- {t['skill']}: {task_text(gd, t['task'])} ({t['done']:.0%} done)")
                 st.caption("With the gear you're wearing (or picked on the Combat page), in its current stance.")
+            from pins_ui import pin_button
+            pin_button("monster", eid, key="m_pin")
             if st.button("Fight it on the Combat page →", key="m_combat"):
                 st.session_state["combat_tab_default"] = "2. Best enemies"
                 st.session_state["combat_enemy"] = eid
@@ -316,6 +318,8 @@ if kind == "Items":
             if not uses and not shop:
                 st.caption("Nothing uses it: it's safe to sell (unless it's gear you wear).")
 
+            from pins_ui import pin_button
+            pin_button("item", iid, key="i_pin")
             b1, b2 = st.columns(2)
             if b1.button("Every way to get it (Item finder) →", key="i_finder"):
                 st.session_state["source_item"] = iid

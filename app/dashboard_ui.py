@@ -65,6 +65,7 @@ def _work_out():
     purchases, provides, costs = _shop_tables()
     return {
         "activity": dsh.activity(gd, prof, all_rates, enemies, food),
+        "best": best,
         "food": food,
         "overall": overall, "cats": {c["key"]: c for c in cats},
         "next": dsh.next_levels(prof, best, 8),
@@ -139,6 +140,10 @@ def render():
                 st.session_state["combat_tab_default"] = "2. Best enemies"
                 st.session_state["combat_enemy"] = a["enemy"]
                 st.switch_page("views/7_Combat.py")
+
+    # ---------------- 📌 To-do ----------------
+    import pins_ui
+    pins_ui.render(d.get("best") or {})
 
     # ---------------- 2. Account at a glance ----------------
     c = d["cats"]
