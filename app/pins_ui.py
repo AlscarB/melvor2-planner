@@ -103,6 +103,26 @@ def status(pin, ctx):
         if top:
             h = hours_to_first(top)
             way = f" · quickest: {top['name']}" + (f" (first in ~{_hrs(h)})" if h is not None and h > 0 else "")
+            # Rare skill outputs (hunting rare species, fishing specials...): same luck maths,
+            # and for Hunting the traps it takes (planner/hunt_target.py)
+            if top["kind"] == "skill" and top.get("chance") and 0 < top["chance"] < 0.5 and not found:
+                from planner import drop_time as dt, hunt_target as ht
+                aid = top["key"].split(":", 1)[1]
+                rate = next((r for r in ctx.get("rates") or [] if r["action_id"] == aid), None)
+                pl = ht.plan(rate, i, 1, prof.get("bank")) if rate and rate["skill"] == "Hunting" else None
+                if pl:
+                    way = (f" · quickest: {top['name']} ({dbx_one_in(pl['chance'])} catches): "
+                           f"~{_hrs(pl['hours_avg'])} on average, 9 in 10 players by {_hrs(pl['hours_90'])}")
+                    if pl["trap"]:
+                        t = pl["trap"]
+                        way += (f" · ~{t['avg']:,} {(gd.items.get(t['id']) or {}).get('name', t['id'])}"
+                                + (f" ({t['short']:,} short)" if t["short"] else ""))
+                else:
+                    per_hr = 3_600_000 / top["cycle_ms"]
+                    p = top["chance"]
+                    way = (f" · quickest: {top['name']} ({dbx_one_in(p)} actions): "
+                           f"~{_hrs(dt.hours(dt.avg_kills(p), per_hr))} on average, 9 in 10 players by "
+                           f"{_hrs(dt.hours(dt.kills_for(p, 0.9), per_hr))}")
             # Monster drops: say on average, and when 9 in 10 players have it (planner/drop_time.py)
             if top["kind"] == "enemy" and top.get("chance") and top.get("cycle_ms") and not found:
                 from planner import drop_time as dt
@@ -196,7 +216,8 @@ def _context(best):
     limits = {r["purchase_id"]: r["buy_limit"] for r in purchases}
     shop_names = {r["purchase_id"]: r["name"] for r in purchases}
     need_pets = any(p["kind"] == "pet" for p in get_pins())
-    return {"gd": gd, "prof": prof, "sources": sources, "found": stats.get("BankItemFound") or {},
+    from common import rates
+    return {"gd": gd, "prof": prof, "sources": sources, "rates": rates(), "found": stats.get("BankItemFound") or {},
             "kills": stats.get("CombatEnemyKilled") or {}, "fight": {r["enemy"]: r for r in enemies or []},
             "best": best, "costs": costs, "limits": limits, "shop_names": shop_names,
             "pets": {r["id"]: r for r in pe.pet_rows(gd, prof, best)} if need_pets else {}}

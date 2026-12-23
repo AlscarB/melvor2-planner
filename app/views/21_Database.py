@@ -14,7 +14,7 @@ import streamlit as st
 from common import (setup_page, sidebar_status, game_data, profile, rates, item_sources, combat_data,
                     pretty_stat, SKILL_EMOJI, query)
 from planner import database as dbx, combat as cb
-from planner import drop_time as dt
+from planner import drop_time as dt, hunt_target as ht
 from planner.progress import task_text
 
 setup_page("Database", "📚")
@@ -344,6 +344,7 @@ if kind == "Items":
             # Who drops it
             mon = DROPPED_BY.get(iid) or []
             chests = IN_CHESTS.get(iid) or []
+            hunts = ht.caught_from(rates(), iid, (prof or {}).get("bank"))      # planner/hunt_target.py
             st.subheader("Dropped by")
             if mon:
                 ev = st.dataframe(pd.DataFrame([{
@@ -366,8 +367,27 @@ if kind == "Items":
                 if pick is not None:
                     open_monster(mon[pick]["enemy"])
                 dry_streak_box(iid, mon)
-            else:
+            elif not hunts:
                 st.caption("No monster drops it.")
+            # Hunting: animals that give it (catches, traps, time)
+            if hunts:
+                st.markdown("**Caught from (Hunting)**")
+                st.dataframe(pd.DataFrame([{
+                    "Animal": h["rate"]["name"] + ("" if h["rate"]["can_do"] else " 🔒"),
+                    "Chance per catch": "every catch" if h["plan"]["chance"] >= 0.999 else dbx.one_in(h["plan"]["chance"]),
+                    "Catches (avg)": f"{h['plan']['catches_avg']:,.0f}",
+                    "Time (avg)": dt.fmt_hours(h["plan"]["hours_avg"]),
+                    "50% by": dt.fmt_hours(h["plan"]["hours_50"]),
+                    "90% by": dt.fmt_hours(h["plan"]["hours_90"]),
+                    "Traps (avg)": (f"{h['plan']['trap']['avg']:,} {name_of(h['plan']['trap']['id'])}"
+                                    if h["plan"]["trap"] else "none (trapless)"),
+                    **({"Traps you have": f"{h['plan']['trap']['have']:,}" if h["plan"]["trap"] else "-"} if prof else {}),
+                } for h in hunts]), hide_index=True, width="stretch", column_config={
+                    "Traps (avg)": st.column_config.TextColumn(
+                        help="Traps used up on average to get one, after your chance to keep them."),
+                    **DROP_TIME_HELP})
+                st.caption("For one of it, at your Hunting speed. The 🎯 Hunt for a target box on the Hunting "
+                           "page works it out for any number.")
             if chests:
                 st.markdown("**Found in chests and packs:** " + ", ".join(
                     f"{c['name']} ({dbx.one_in(c['chance'])})" for c in chests))

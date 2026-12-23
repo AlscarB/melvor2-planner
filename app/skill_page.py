@@ -162,6 +162,9 @@ def render(skill):
     level_to(skill, [r for r in all_rates if r["skill"] == skill], me)
     if skill == "Farming":
         farm_setup_box()
+    if skill == "Hunting":
+        from hunt_ui import hunt_target_box
+        hunt_target_box([r for r in all_rates if r["skill"] == skill])
 
     rank_options = ["Fastest XP", "Most GP", "Cheapest XP (XP per GP spent)"]
     if skill == "Agility":

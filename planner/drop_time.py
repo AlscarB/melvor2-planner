@@ -90,3 +90,50 @@ def dry_streak(p, done, kills_hr=None):
     return {"share": share, "next_share": next_share, "kills_left": left,
             "hours_left": hours(left, kills_hr) if left is not None else None,
             "avg_left_hours": hours(avg_kills(p), kills_hr)}    # same as from scratch: no "due"
+
+
+# ---------------------------------------------------------------------
+# More than one: "how many tries to get N of them?"
+# ---------------------------------------------------------------------
+
+def _chance_at_least(n, p, k):
+    """Chance of at least k successes in n tries (each with chance p).
+    Adds up the chances of 0..k-1 successes and takes that away from 1.
+    Worked in logs (math.lgamma) so big numbers don't overflow."""
+    if n < k:
+        return 0.0
+    log_p, log_q = math.log(p), math.log1p(-p)
+    below = 0.0
+    for j in range(k):
+        log_choose = math.lgamma(n + 1) - math.lgamma(j + 1) - math.lgamma(n - j + 1)
+        below += math.exp(log_choose + j * log_p + (n - j) * log_q)
+    return max(0.0, 1 - below)
+
+
+def tries_for(p, k, share):
+    """Tries needed for a `share` chance of at least k successes.
+    k = 1 is the same as kills_for. Exact up to 400 successes (a binary
+    search over the number of tries); above that a bell-curve estimate,
+    which is very close by then."""
+    if k <= 0:
+        return 0
+    if not p or p <= 0:
+        return None
+    if p >= 1:
+        return k
+    if k == 1:
+        return kills_for(p, share)
+    if k > 400:
+        mean, sd = k / p, math.sqrt(k * (1 - p)) / p
+        z = {0.5: 0.0, 0.75: 0.674, 0.9: 1.2816, 0.99: 2.3263}.get(share, 1.2816)
+        return math.ceil(mean + z * sd)
+    lo, hi = k, max(k + 1, int(k / p))
+    while _chance_at_least(hi, p, k) < share:       # widen until it's high enough
+        hi *= 2
+    while lo < hi:                                   # then narrow down to the first that works
+        mid = (lo + hi) // 2
+        if _chance_at_least(mid, p, k) >= share:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo

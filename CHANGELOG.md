@@ -14,6 +14,11 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-23
+### New: Hunt for a target
+- On the Hunting page: pick an animal, the item you want and how many, and see the catches, traps, bait and time it takes on average and for 9 in 10 players, with how many traps you have and how many you're short
+- Points out when the trapless version of an animal gets it with no traps (and whether it's quicker)
+- Items from Hunting get a "Caught from" table on their Database page, and pinned rare skill items show their time on Home
+
 ### New: How long until a drop
 - Drop tables now show how many kills a rare drop takes on average, and (with your save) how long that is at your kill speed, plus when half and 9 in 10 players have it
 - On an item's Database page, compare every monster that drops it by time, not just chance
