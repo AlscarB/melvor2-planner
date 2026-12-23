@@ -21,7 +21,7 @@ import os
 import re
 
 GUIDE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "guide")
-GAME_VERSION = "0.11.9-alpha.6"          # the version the guide was checked against
+GAME_VERSION = "0.11.9-alpha.7"          # the version the guide was checked against
 
 
 def _parse(path):

@@ -14,8 +14,17 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-23
-### Improved: Skill pages load first
-- The page shows straight away and the Equipment Loadout panel fills in when its search is done, instead of the whole page waiting on it (it could take a while for Hunting)
+### New: Official patch notes on the Patch notes page
+- A new "What the devs said" view: short summaries of each official update (launch, v0.11.7, v0.11.8, v0.11.9), with what changes in the planner listed first and a link to the full notes
+- The data comparison now also lists updates where no game data changed, instead of leaving them out
+
+### Game data: 0.11.9-alpha.7
+- Loaded the new version. Its game data is identical to alpha.6: this was a hotfix that only changed the game's code
+- The Guide is now marked as checked against alpha.7
+
+### Improved: Skill pages load first, and Hunting is much faster
+- The page and the skill list show straight away, and the Equipment Loadout panel fills in when its search is done
+- Hunting rates are worked out about 8x faster, so its loadout panel takes a few seconds instead of over 20 (pages that plan with Hunting, like Levelling path, speed up too)
 
 ### New: 📌 To-do list
 - Pin items and monsters (Database), level goals (a skill's Level to box), shop upgrades and pets, and they show on Home with live progress

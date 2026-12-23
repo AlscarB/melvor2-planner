@@ -1,5 +1,10 @@
 """
-Patch notes - what changed between two game versions.
+Patch notes - two views of each game update.
+
+1. "What the devs said": our short summaries of the official patch notes
+   (patchnotes/*.md, read by planner/devnotes.py), with the parts that change
+   the planner listed first.
+2. "What changed in the data": the field-by-field comparison below.
 
 Every time the loader runs on a new game version it saves a snapshot of
 the game data and compares it with the version before (planner/patchdiff.py),
@@ -15,19 +20,78 @@ import streamlit as st
 from common import setup_page, sidebar_status, query, rates, profile, item_sources
 # planner/ is importable once common.py has run (it adds the project folder to the path)
 from planner import patchdiff as pdiff
+from planner import devnotes
 
 setup_page("Patch notes", "📰")
 st.title("Patch notes")
+
+DEVS, DATA = "What the devs said", "What changed in the data"
+# A button further down can switch the view; widgets can't be changed after
+# they're drawn, so it sets "_pn_view_next" and we apply it here, before.
+if "_pn_view_next" in st.session_state:
+    st.session_state["pn_view"] = st.session_state.pop("_pn_view_next")
+view = st.segmented_control("View", [DEVS, DATA], key="pn_view", default=DEVS,
+                            label_visibility="collapsed") or DEVS
+ALL_NOTES = devnotes.notes()
+
+
+def _fmt_date(d):
+    return f"{d.day} {d:%b %Y}" if d else "date unknown"    # e.g. 16 Dec 2026 (works on Windows too)
+
+
+# ---------------------------------------------------------------------
+# View 1: what the devs said
+# ---------------------------------------------------------------------
+if view == DEVS:
+    st.caption("Short summaries of the official patch notes, with what changes in the planner listed "
+               "first. Follow the link for the full notes.")
+    if not ALL_NOTES:
+        st.info("No patch summaries yet.")
+        sidebar_status()
+        st.stop()
+    pick_note = st.selectbox("Update", range(len(ALL_NOTES)),
+                             format_func=lambda i: f"{ALL_NOTES[i]['title']} · {_fmt_date(ALL_NOTES[i]['date'])}")
+    note = ALL_NOTES[pick_note]
+    bits = [f"Released {_fmt_date(note['date'])}"]
+    if note["link"]:
+        bits.append(f"[Official notes]({note['link']})")
+    st.markdown(" · ".join(bits))
+    if note["builds"]:
+        st.caption(note["builds"])
+    st.markdown(note["body"])
+    st.caption("Written for this site in our own words. The official notes are the full and final word.")
+    sidebar_status()
+    st.stop()
+
+
+# ---------------------------------------------------------------------
+# View 2: what changed in the data
+# ---------------------------------------------------------------------
 st.caption("Worked out from the game data itself, so it catches quiet number changes that patch notes "
            "don't always mention. Visual-only changes (icons, text, sounds) are left out.")
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def version_pairs():
-    """Every (from, to) pair that has changes, newest first."""
-    return query("SELECT p.from_version, p.to_version, COUNT(*) AS n, MAX(v.first_loaded) AS loaded "
-                 "FROM patch_change p JOIN version_log v ON v.version = p.to_version "
-                 "GROUP BY p.from_version, p.to_version ORDER BY loaded DESC")
+    """Every version the site has loaded, paired with the one loaded before it,
+    newest first, with how many things changed (0 if nothing did). Pairs with
+    0 changes are kept so a hotfix that only touched the game's code still shows."""
+    versions = query("SELECT version, first_loaded FROM version_log ORDER BY first_loaded")
+    counts = query("SELECT from_version, to_version, COUNT(*) AS n FROM patch_change "
+                   "GROUP BY from_version, to_version")
+    n_for = {(r.from_version, r.to_version): int(r.n) for r in counts.itertuples()}
+    pairs = []
+    vs = list(versions.itertuples())
+    for prev, cur in zip(vs, vs[1:]):
+        pairs.append({"from_version": prev.version, "to_version": cur.version,
+                      "n": n_for.get((prev.version, cur.version), 0), "loaded": cur.first_loaded})
+    seen = {(p["from_version"], p["to_version"]) for p in pairs}
+    loaded = {r.version: r.first_loaded for r in vs}
+    for (f, t), n in n_for.items():          # any comparison made out of order
+        if (f, t) not in seen:
+            pairs.append({"from_version": f, "to_version": t, "n": n, "loaded": loaded.get(t)})
+    pairs.sort(key=lambda p: p["loaded"] or pd.Timestamp.min, reverse=True)
+    return pd.DataFrame(pairs)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -47,9 +111,23 @@ if pairs.empty:
     sidebar_status()
     st.stop()
 
-labels = [f"{r.from_version} → {r.to_version} ({r.n:,} changes)" for r in pairs.itertuples()]
+labels = [f"{r.from_version} → {r.to_version} "
+          f"({f'{r.n:,} change' + ('s' if r.n != 1 else '') if r.n else 'no data changes'})" for r in pairs.itertuples()]
 pick = st.selectbox("Patch", range(len(labels)), format_func=lambda i: labels[i])
 frm, to = pairs.iloc[pick]["from_version"], pairs.iloc[pick]["to_version"]
+note = devnotes.for_version(ALL_NOTES, to)
+
+if not int(pairs.iloc[pick]["n"]):
+    st.info(f"**No game data changed between {frm} and {to}.** The update only changed the game's code "
+            "(bug fixes, interface), which the planner doesn't read, so every number here stays the same.")
+    if note and st.button(f"See what the devs said about v{note['version']}"):
+        st.session_state["_pn_view_next"] = DEVS
+        st.rerun()
+    sidebar_status()
+    st.stop()
+
+if note:
+    st.caption(f"Official notes for this update: {note['title']} (switch to \"{DEVS}\" above).")
 rows = changes_for(frm, to)
 
 

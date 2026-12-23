@@ -247,8 +247,8 @@ def render(skill):
 
     if not rows:
         st.warning("Nothing matches those filters.")
+        sidebar_status()          # skill list first, then the panel (it can take a few seconds)
         _panel_last(skill)
-        sidebar_status()
         st.stop()
 
     table = pd.DataFrame([{
@@ -365,5 +365,5 @@ def render(skill):
         st.session_state["detail_action"] = rows[picked[0]]["action_id"]
         st.switch_page("views/2_Action_detail.py")
 
+    sidebar_status()              # skill list first, then the panel (it can take a few seconds)
     _panel_last(skill)
-    sidebar_status()
