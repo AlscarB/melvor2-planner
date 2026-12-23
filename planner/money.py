@@ -102,6 +102,7 @@ def skill_rows(gd, rates, sources, profile=None, can_do_only=True, use_bank=Fals
         if r["inputs"] and not use_bank:
             continue
         gp, notes, limited, lasts = r["gp_hr"], [], False, None
+        bought = []                                   # (item, per hour, price each) bought from the shop
         if r["inputs"]:
             notes.append("uses ingredients from your bank")
         for item, per_hr in used_up_tools(gd, raws.get(r["action_id"]) or {}, r):
@@ -110,6 +111,7 @@ def skill_rows(gd, rates, sources, profile=None, can_do_only=True, use_bank=Fals
                          if shop_gp_each(s) is not None and s["can_do"]), default=None)
             if price is not None:
                 gp -= per_hr * price
+                bought.append((item, per_hr, price))
                 notes.append(f"buys ~{per_hr:,.0f} {name}/hr from the shop")
                 continue
             limited = True
@@ -124,25 +126,42 @@ def skill_rows(gd, rates, sources, profile=None, can_do_only=True, use_bank=Fals
         out.append({"method": r["name"], "type": "Skill", "detail": r["skill"], "gp_hr": round(gp),
                     "xp_hr": r["xp_hr"], "xp_skill": r["skill"], "needs": ", ".join(r["missing_short"]),
                     "can_do": r["can_do"], "link": ("action", r["action_id"]),
-                    "limited": limited, "lasts_hrs": lasts, "note": "; ".join(notes)})
+                    "limited": limited, "lasts_hrs": lasts, "note": "; ".join(notes),
+                    "_rate": r, "_bought": bought})            # for planner/money_explain.py
     return out
 
 
-def combat_rows(enemies, dungeons, can_do_only=True, risk=("Safe",)):
-    """Enemies and dungeons: loot sold + coins per hour."""
+def combat_rows(enemies, dungeons, can_do_only=True, risk=("Safe",), food=None, sell=None):
+    """Enemies and dungeons: loot sold + coins per hour, MINUS the food you'd
+    eat (at its sell price), like the Combat page's Net GP/hr.
+    food = combat.food_plan(..., 1.0) (which food, how much it heals);
+    sell = item -> sell price."""
     out = []
+
+    def food_gp_hr(taken_hr):
+        if not food or not taken_hr or not sell:
+            return 0.0
+        return taken_hr / food["heal"] * sell(food["food"])
+
     for e in enemies or []:
         if (can_do_only and not e["unlocked"]) or e["danger"] not in risk or not e["gp_hr"]:
             continue
-        out.append({"method": e["name"], "type": "Combat", "detail": e["area"], "gp_hr": e["gp_hr"],
+        net = e["gp_hr"] - food_gp_hr(e.get("taken_hr"))
+        if net <= 0:
+            continue
+        out.append({"method": e["name"], "type": "Combat", "detail": e["area"], "gp_hr": net, "_enemy": e,
                     "xp_hr": e["combat_xp_hr"], "xp_skill": "Combat", "needs": "" if e["unlocked"] else "Area locked",
                     "can_do": e["unlocked"], "link": ("enemy", e["enemy"]),
                     "note": f"{e['danger']}" + (f", takes ~{e['taken_hr']:,.0f} HP/hr" if e.get("taken_hr") else "")})
     for d in dungeons or []:
         if (can_do_only and not d["unlocked"]) or d["worst"] not in risk or not d["gp_hr"]:
             continue
+        taken_hr = (d.get("taken_per_run") or 0) * (d.get("runs_hr") or 0)
+        net = d["gp_hr"] - food_gp_hr(taken_hr)
+        if net <= 0:
+            continue
         out.append({"method": d["name"], "type": "Dungeon", "detail": f"{d['run_min']:.1f} min a run",
-                    "gp_hr": d["gp_hr"], "xp_hr": d["combat_xp_hr"], "xp_skill": "Combat",
+                    "gp_hr": net, "_dungeon": d, "_taken_hr": taken_hr, "xp_hr": d["combat_xp_hr"], "xp_skill": "Combat",
                     "needs": ", ".join(d["blocked_by"]), "can_do": d["unlocked"],
                     "link": ("dungeon", d["dungeon"]),
                     "note": d["worst"] + (f", takes ~{d['taken_per_run'] * d['runs_hr']:,.0f} HP/hr"
@@ -187,7 +206,8 @@ def chain_rows(gd, sources, can_do_only=True, qty=100):
                     "xp_hr": round(sum(tot["xp"].values()) / tot["hours"]),
                     "xp_skill": ", ".join(tot["xp"]), "needs": ", ".join(s["source"]["name"] + " locked"
                                                                        for s in blocked),
-                    "can_do": not blocked, "link": ("item", item), "note": note})
+                    "can_do": not blocked, "link": ("item", item), "note": note,
+                    "_chain": {"item": item, "qty": qty, "totals": tot, "steps": ch["steps"]}})
     return out
 
 

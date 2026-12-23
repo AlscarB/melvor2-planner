@@ -15,10 +15,11 @@ import re
 import pandas as pd
 import streamlit as st
 
+from common import combat_data, combat_setup
 from common import (setup_page, sidebar_status, game_data, rates, profile, gp, need_save_note,
                     item_sources, farm_setup_box, rank_overrides, farm_plot_counts, _save_token)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
-from planner import money as mo
+from planner import money as mo, money_explain as mx, combat as cb
 from planner.bonus_engine import my_ranch
 
 setup_page("Money making", "💰")
@@ -51,7 +52,12 @@ with st.spinner("Working out every money method..."):
     skill = mo.skill_rows(gd, all_rates, sources, prof, can_do_only, use_bank)
     active = [r for r in skill if not r["limited"]]
     limited = [r for r in skill if r["limited"]]
-    active += mo.combat_rows(enemies, dungeons, can_do_only, risk)
+    # Combat counts loot minus the food you'd eat (same as the Combat page's Net GP/hr)
+    cd = combat_data()
+    setup_, _ = combat_setup(cd)
+    food = cb.food_plan(cd, prof, 1.0, setup_["mods"]) if setup_ else None
+    active += mo.combat_rows(enemies, dungeons, can_do_only, risk, food,
+                             sell=lambda i: (gd.items.get(i) or {}).get("sell_gp", 0))
     active += mo.chain_rows(gd, sources, can_do_only)
 active = sorted((r for r in active if r["type"] in types), key=lambda r: -r["gp_hr"])
 
@@ -59,14 +65,20 @@ active = sorted((r for r in active if r["type"] in types), key=lambda r: -r["gp_
 # 1. Best active money
 # ---------------------------------------------------------------------
 st.header("1. Best active money")
-st.caption("GP per hour of you actually doing it. Chains count the time to gather every "
-           "ingredient yourself, then sell the finished item. Click a row to open it.")
+st.caption("GP per hour of you actually doing it. Items count at their bank **sell price** (you get that GP "
+           "when you sell them), GP dropped or paid counts as it is. Combat takes off the food you'd eat. Chains "
+           "count the time to gather every ingredient yourself, then sell the finished item. "
+           "**Click a row to see exactly where its GP comes from.**")
 if combat_note:
     st.caption(combat_note)
 TYPE_ICON = {"Skill": "🛠️ Skill", "Combat": "⚔️ Combat", "Dungeon": "🏰 Dungeon", "Chain": "🔗 Chain"}
+# Breakdowns for the rows shown (where the GP comes from)
+for r in active[:300]:
+    r["_bd"] = mx.explain(gd, cd, r, food)
 table = pd.DataFrame([{
     "Method": r["method"], "Type": TYPE_ICON[r["type"]], "Where / how": r["detail"],
-    "GP/hr": round(r["gp_hr"]), "XP/hr": round(r["xp_hr"] or 0), "XP in": r["xp_skill"],
+    "GP/hr": round(r["gp_hr"]), "Where the GP comes from": mx.summary(r["_bd"]),
+    "XP/hr": round(r["xp_hr"] or 0), "XP in": r["xp_skill"],
     "Needs": r["needs"] or "-", "Notes": r["note"] or "",
 } for r in active[:300]])
 if table.empty:
@@ -75,23 +87,64 @@ if table.empty:
 else:
     event = st.dataframe(table, hide_index=True, width="stretch", on_select="rerun",
                          selection_mode="single-row",
-                         column_config={"GP/hr": st.column_config.NumberColumn(format="%d"),
-                                        "XP/hr": st.column_config.NumberColumn(format="%d")})
+                         column_config={"GP/hr": st.column_config.NumberColumn(format="localized"),
+                                        "XP/hr": st.column_config.NumberColumn(format="localized"),
+                                        "Where the GP comes from": st.column_config.TextColumn(
+                                            width="large", help="Selling = items at bank sell price. GP "
+                                                                "dropped/paid = coins straight to you. "
+                                                                "Click the row for the full breakdown.")},
+                         key="money_table")
     if len(active) > 300:
         st.caption(f"Showing the top 300 of {len(active):,}.")
 
-# Clicking a row opens it on the right page
+# Clicking a row shows where its GP comes from, with a button to open it
 picked = event.selection.rows if event and event.selection else []
 if picked:
-    kind, target = active[picked[0]]["link"]
-    if kind == "action":
-        st.session_state["detail_action"] = target
-        st.switch_page("views/2_Action_detail.py")
-    elif kind == "item":
-        st.session_state["source_item"] = target
-        st.switch_page("views/3_Item_finder.py")
-    else:
-        st.switch_page("views/7_Combat.py")
+    row = active[picked[0]]
+    bd = row.get("_bd")
+    with st.container(border=True):
+        st.subheader(f"💡 Where {row['method']}'s {row['gp_hr']:,.0f} GP/hr comes from")
+        if not bd:
+            st.caption("No breakdown for this one yet.")
+        else:
+            KIND = {"coins": "💰 GP straight to you", "sell": "📦 Sell", "use": "🧺 Ingredient",
+                    "buy": "🛒 Shop", "food": "🍖 Food"}
+            def per_hr_text(v):
+                return f"{v:,.1f}" if v < 100 else f"{v:,.0f}"
+            lines = [{"": KIND.get(x["kind"], ""), "What": x["what"], "Per hour": per_hr_text(x["per_hr"]),
+                      "Each (GP)": f"{x['each']:,.0f}", "GP/hr": f"{x['gp_hr']:,.0f}", "Share": f"{x['share']:.0%}"}
+                     for x in bd["income"]]
+            lines += [{"": KIND.get(x["kind"], ""), "What": x["what"], "Per hour": per_hr_text(x["per_hr"]),
+                       "Each (GP)": f"{x['each']:,.0f}", "GP/hr": f"-{x['gp_hr']:,.0f}", "Share": ""}
+                      for x in bd["costs"]]
+            lines.append({"": "", "What": "Total", "Per hour": "", "Each (GP)": "",
+                          "GP/hr": f"{bd['total']:,.0f}", "Share": ""})
+            st.dataframe(pd.DataFrame(lines), hide_index=True, width="stretch")
+            coins = sum(x["gp_hr"] for x in bd["income"] if x["kind"] == "coins")
+            sold = bd["gross"] - coins
+            bits = []
+            if coins:
+                bits.append(f"**{coins:,.0f} GP/hr** lands in your wallet straight away")
+            if sold:
+                bits.append(f"**{sold:,.0f} GP/hr** is items you'd sell at their bank sell price")
+            if bits:
+                st.markdown(" and ".join(bits) + ".")
+            for n_ in bd["notes"]:
+                st.caption(n_)
+        kind, target = row["link"]
+        label = {"action": "Open in Action detail", "item": "Open in Item finder"}.get(kind, "Open in Combat")
+        if st.button(label + " →", key="money_open"):
+            if kind == "action":
+                st.session_state["detail_action"] = target
+                st.switch_page("views/2_Action_detail.py")
+            elif kind == "item":
+                st.session_state["source_item"] = target
+                st.switch_page("views/3_Item_finder.py")
+            else:
+                if kind == "enemy":
+                    st.session_state["combat_tab_default"] = "2. Best enemies"
+                    st.session_state["combat_enemy"] = target
+                st.switch_page("views/7_Combat.py")
 
 # ---------------------------------------------------------------------
 # 2. Limited stock

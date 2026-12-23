@@ -14,6 +14,12 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-23
+### Improved: Money making explains itself
+- New "Where the GP comes from" column: how much is GP dropped or paid straight to you, and how much is items you'd sell (and which ones)
+- Click a row for the full breakdown: every drop or product per hour, its sell price, its share, and the costs (ingredients, shop tools, food)
+- Chests count at the average value of what's inside, and the breakdown says so
+- Combat and dungeons now take off the food you'd eat, the same as the Combat page's Net GP/hr
+
 ### New: Your save is remembered
 - Load your save once and it's still there next time: the planner loads it automatically when you come back
 - The copy is kept in your own browser's storage, never on the server, and stays until you load a newer save or press Forget my save
