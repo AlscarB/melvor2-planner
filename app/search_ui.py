@@ -7,9 +7,8 @@ id like "item:OakLogs"; picking one stores what to open and jumps there:
 
     skill   -> that skill's page               (common.open_skill)
     page    -> the planner page
-    item    -> Item finder on that item        (session "source_item")
-    enemy   -> Combat, Best enemies tab, with that enemy picked
-                                               (session "combat_tab_default", "combat_enemy")
+    item    -> its Database page               (session "db_item")
+    enemy   -> its Database page               (session "db_monster")
     action  -> Action detail                   (session "detail_action")
     quest   -> Quests, with that quest open    (session "quest_pick")
     pet     -> Pets page
@@ -27,6 +26,7 @@ PAGES = [
     ("Money making", "views/4_Money_making.py", "💰", "gp gold profit bank upgrades"),
     ("Levelling path", "views/14_Levelling.py", "🧭", "afk overnight plan efficient"),
     ("Item finder", "views/3_Item_finder.py", "🔎", "where to get sources"),
+    ("Database", "views/21_Database.py", "📚", "monsters items drops loot"),
     ("Combat", "views/7_Combat.py", "⚔️", "gear enemies slayer dungeons"),
     ("Quests", "views/9_Quests.py", "📜", ""),
     ("Progress", "views/19_Progress.py", "🏆", "completion log collection"),
@@ -125,13 +125,12 @@ def open_result(option):
         open_skill(key)
     elif kind == "page":
         st.switch_page(key)
-    elif kind == "item":
-        st.session_state["source_item"] = key
-        st.switch_page("views/3_Item_finder.py")
-    elif kind == "enemy":
-        st.session_state["combat_tab_default"] = "2. Best enemies"
-        st.session_state["combat_enemy"] = key
-        st.switch_page("views/7_Combat.py")
+    elif kind == "item":                       # the item's Database page (it links on to the Item finder)
+        st.session_state.update(db_item=key, _db_kind_next="Items", _db_qp=("i", key))
+        st.switch_page("views/21_Database.py")
+    elif kind == "enemy":                      # the monster's Database page (it links on to Combat)
+        st.session_state.update(db_monster=key, _db_kind_next="Monsters", _db_qp=("m", key))
+        st.switch_page("views/21_Database.py")
     elif kind == "action":
         st.session_state["detail_action"] = key
         st.switch_page("views/2_Action_detail.py")

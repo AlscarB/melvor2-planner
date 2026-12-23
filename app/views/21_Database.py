@@ -1,0 +1,359 @@
+"""
+Database - every monster and item in the game.
+
+Monsters: stats, special attacks, where they live, drops with the chance per
+kill, and (with a save) how the fight goes for you.
+Items: type, gear stats, who drops it, what uses it.
+
+Each one has its own link: /database?monster=Hobgolbin or /database?item=OakLog.
+The facts come from planner/database.py.
+"""
+import pandas as pd
+import streamlit as st
+
+from common import (setup_page, sidebar_status, game_data, profile, rates, item_sources, combat_data,
+                    pretty_stat, SKILL_EMOJI, query)
+from planner import database as dbx, combat as cb
+from planner.progress import task_text
+
+setup_page("Database", "📚")
+gd, _ = game_data()
+cd = combat_data()
+prof = profile()
+st.title("📚 Database")
+st.caption("Every monster and item in the game. Pick one to see everything about it. Each one has its own link "
+           "you can share.")
+
+
+@st.cache_resource(show_spinner=False)
+def _indexes(version):
+    """Built once per game data version: who drops what, dungeons, Slayer masters."""
+    cd_ = combat_data()
+    mon, chests = dbx.dropped_by(cd_, gd)
+    return mon, chests, dbx.dungeon_of(cd_, gd), dbx.slayer_masters_of(cd_, gd)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _shop_costs():
+    return query("SELECT purchase_id, cost_id, is_currency, qty FROM shop_cost").to_dict("records")
+
+
+DROPPED_BY, IN_CHESTS, DUNGEONS, MASTERS = _indexes(gd.version)
+found = ((prof or {}).get("item_stats") or {}).get("BankItemFound") or {}
+kills = ((prof or {}).get("item_stats") or {}).get("CombatEnemyKilled") or {}
+_, _, enemy_rows, _ = item_sources()
+FIGHT = {r["enemy"]: r for r in enemy_rows or []}
+
+# ---------------------------------------------------------------------
+# What's open: from the link (?monster= / ?item=) or a click
+# ---------------------------------------------------------------------
+if "_db_kind_next" in st.session_state:              # set by a click on the last run
+    st.session_state["db_kind"] = st.session_state.pop("_db_kind_next")
+qp = st.query_params
+if qp.get("monster") in cd.enemies and st.session_state.get("_db_qp") != ("m", qp["monster"]):
+    st.session_state.update(db_monster=qp["monster"], db_kind="Monsters", _db_qp=("m", qp["monster"]))
+if qp.get("item") in gd.items and st.session_state.get("_db_qp") != ("i", qp["item"]):
+    st.session_state.update(db_item=qp["item"], db_kind="Items", _db_qp=("i", qp["item"]))
+
+
+def open_monster(eid):
+    st.session_state.update(db_monster=eid, _db_kind_next="Monsters", _db_qp=("m", eid))
+    st.query_params.clear()
+    st.query_params["monster"] = eid
+    st.rerun()
+
+
+def open_item(iid):
+    st.session_state.update(db_item=iid, _db_kind_next="Items", _db_qp=("i", iid))
+    st.query_params.clear()
+    st.query_params["item"] = iid
+    st.rerun()
+
+
+def clicked(event, memo):
+    """The row a table click picked, only when it's a NEW click (so closing a
+    page doesn't reopen it from the table's remembered selection)."""
+    rows = list(event.selection.rows) if event and event.selection else []
+    if rows and st.session_state.get(memo) != rows:
+        st.session_state[memo] = rows
+        return rows[0]
+    if not rows:
+        st.session_state[memo] = rows
+    return None
+
+
+def name_of(iid):
+    return (gd.items.get(iid) or {}).get("name", iid)
+
+
+# Monsters / Items switch. A switch (not st.tabs) so clicking a drop can jump to
+# the Items side: tabs can't be changed by code once they're on screen.
+if st.session_state.get("db_kind") not in ("Monsters", "Items"):
+    st.session_state["db_kind"] = "Monsters"
+kind = st.segmented_control("Show", ["Monsters", "Items"], key="db_kind", label_visibility="collapsed",
+                            format_func=lambda k: {"Monsters": "💀 Monsters", "Items": "📦 Items"}[k]) or "Monsters"
+
+# Keep the address bar matching what's open, so it can always be copied and shared
+_cur = st.session_state.get("db_monster" if kind == "Monsters" else "db_item")
+_want = {("monster" if kind == "Monsters" else "item"): _cur} if _cur else {}
+if dict(st.query_params) != _want:
+    st.query_params.from_dict(_want)
+    st.session_state["_db_qp"] = (("m" if kind == "Monsters" else "i"), _cur) if _cur else None
+
+# =====================================================================
+# Monsters
+# =====================================================================
+if kind == "Monsters":
+    eid = st.session_state.get("db_monster")
+    if eid in cd.enemies:
+        f = dbx.monster_facts(cd, gd, eid)
+        with st.container(border=True):
+            h1, h2 = st.columns([5, 1])
+            h1.header(f"💀 {f['name']}")
+            if h2.button("✕ Close", key="m_close"):
+                st.session_state.pop("db_monster", None)
+                st.query_params.clear()
+                st.rerun()
+            st.caption(f"{' / '.join(f['styles']) or 'Melee'} · {f['element']} · "
+                       f"attacks every {f['attack_speed']:.1f}s"
+                       + (f" · you've killed {int(kills.get(eid, 0)):,}" if prof else ""))
+            k = st.columns(5)
+            k[0].metric("Combat level", f["level"])
+            k[1].metric("HP", f"{f['hp']:,.0f}")
+            k[2].metric("Max hit", f"{f['max_hit']:,.0f}" if f["max_hit"] else "-")
+            k[3].metric("Armour", f"{f['armour']:,.0f}")
+            k[4].metric("Ward", f"{f['ward']:,.0f}")
+
+            # Where
+            where = []
+            if f["areas"]:
+                where.append("**Areas:** " + ", ".join(f["areas"]))
+            if DUNGEONS.get(eid):
+                where.append("**Dungeons:** " + ", ".join(DUNGEONS[eid]))
+            if MASTERS.get(eid):
+                where.append("**Slayer task from:** " + ", ".join(MASTERS[eid]))
+            st.markdown("  \n".join(where) or "Only appears in quests or events.")
+            if f["specials"]:
+                st.markdown("**Special attacks:**")
+                for s_ in f["specials"]:
+                    st.markdown(f"- {s_}")
+
+            # Drops
+            rows, (clo, chi) = dbx.drops(cd, gd, eid)
+            st.subheader("Drops")
+            coin_text = "" if not chi else (f"{clo:,} GP" if clo == chi else f"{clo:,}-{chi:,} GP")
+            avg_gp = sum(r["gp"] for r in rows) + (clo + chi) / 2
+            st.caption((f"Also drops {coin_text} every kill. " if coin_text else "")
+                       + f"On average a kill is worth about **{avg_gp:,.0f} GP** (items at sell price). "
+                         "Click a drop to open it.")
+            if rows:
+                ev = st.dataframe(pd.DataFrame([{
+                    "Item": r["name"] + (" (chest)" if r["chest"] else ""), "Chance": dbx.one_in(r["chance"]),
+                    "%": r["chance"] * 100, "Quantity": r["qty"], "Each (GP)": round(r["each"]),
+                    "GP per kill": round(r["gp"], 1),
+                    **({"Found": "✓" if r["item"] in found else ""} if prof else {})} for r in rows]),
+                    hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                    key=f"drops_{eid}",
+                    column_config={"%": st.column_config.ProgressColumn("Chance %", format="%.1f%%",
+                                                                        min_value=0, max_value=100),
+                                   "Each (GP)": st.column_config.NumberColumn(
+                                       format="localized", help="Sell price. Chests: average value of what's inside.")})
+                pick = clicked(ev, f"_drops_sel_{eid}")
+                if pick is not None:
+                    open_item(rows[pick]["item"])
+            else:
+                st.caption("No item drops.")
+
+            # Stats
+            with st.expander("Stats: levels and evasion"):
+                c1, c2 = st.columns(2)
+                c1.dataframe(pd.DataFrame([{"Level": k_, "Value": v} for k_, v in f["levels"].items()]),
+                             hide_index=True, width="stretch")
+                c2.dataframe(pd.DataFrame([{"Evasion against": k_, "Rating": v} for k_, v in f["evasion"].items()]),
+                             hide_index=True, width="stretch")
+                st.caption("Higher evasion = harder to hit with that style. Attack style weights: "
+                           + ", ".join(f"{n} {w}" for n, w in f["stances"]))
+
+            # Your fight
+            r = FIGHT.get(eid)
+            st.subheader("Your fight")
+            if not prof:
+                st.caption("Load your save to see how this fight goes with your gear.")
+            elif not r:
+                st.caption("Not in an area you can fight normally (dungeon, quest or event enemy).")
+            else:
+                y = st.columns(5)
+                y[0].metric("Your hit chance", f"{r['hit_chance']:.0%}")
+                y[1].metric("Kills/hr", f"{r['kills_hr']:,.0f}")
+                y[2].metric("Combat XP/hr", f"{r['combat_xp_hr']:,.0f}")
+                y[3].metric("Danger", r["danger"])
+                y[4].metric("Damage taken/hr", f"{r.get('taken_hr', 0):,.0f}")
+                g = r.get("guild") or {}
+                if g.get("tasks"):
+                    st.markdown(f"**Mastery Guild tasks it moves** ({g['points_hr']:.1f} points/hr):")
+                    for t in g["tasks"][:5]:
+                        st.markdown(f"- {t['skill']}: {task_text(gd, t['task'])} ({t['done']:.0%} done)")
+                st.caption("With the gear you're wearing (or picked on the Combat page), in its current stance.")
+            if st.button("Fight it on the Combat page →", key="m_combat"):
+                st.session_state["combat_tab_default"] = "2. Best enemies"
+                st.session_state["combat_enemy"] = eid
+                st.switch_page("views/7_Combat.py")
+
+    # The list
+    with st.expander(f"All monsters ({len(cd.enemies)})", expanded=eid not in cd.enemies):
+        c1, c2, c3 = st.columns([2, 2, 1])
+        q = c1.text_input("Name", placeholder="e.g. slime", key="m_q")
+        all_areas = sorted({cd.areas[a].get("DisplayName") or a for v in cd.enemy_areas.values() for a in v
+                            if a in cd.areas})
+        area = c2.selectbox("Area", ["All"] + all_areas, key="m_area")
+        not_killed = c3.toggle("Not killed yet", key="m_nk") if prof else False
+        mons = []
+        for e_id, raw in cd.enemies.items():
+            n = cb.display(raw) or e_id
+            areas = [cd.areas[a].get("DisplayName") or a for a in cd.enemy_areas.get(e_id) or [] if a in cd.areas]
+            if q and q.lower() not in n.lower():
+                continue
+            if area != "All" and area not in areas:
+                continue
+            if not_killed and kills.get(e_id):
+                continue
+            ff = dbx.monster_facts(cd, gd, e_id)
+            fr = FIGHT.get(e_id) or {}
+            mons.append({"id": e_id, "Monster": n, "Level": ff["level"], "HP": round(ff["hp"]),
+                         "Style": "/".join(ff["styles"]), "Max hit": ff["max_hit"],
+                         "Where": ", ".join(areas) or ", ".join(DUNGEONS.get(e_id, [])) or "Quest/event",
+                         **({"Killed": int(kills.get(e_id, 0)), "Danger": fr.get("danger", "-"),
+                             "Kills/hr": round(fr["kills_hr"]) if fr else None,
+                             "GP/hr": round(fr["gp_hr"]) if fr else None} if prof else {})})
+        mons.sort(key=lambda m: (m["Level"], m["Monster"]))
+        ev = st.dataframe(pd.DataFrame(mons).drop(columns=["id"]) if mons else pd.DataFrame(),
+                          hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                          key="m_list", column_config={"GP/hr": st.column_config.NumberColumn(format="localized")})
+        st.caption(f"{len(mons)} monsters. Click one to open it.")
+        pick = clicked(ev, "_m_list_sel")
+        if pick is not None and pick < len(mons):
+            open_monster(mons[pick]["id"])
+
+# =====================================================================
+# Items
+# =====================================================================
+if kind == "Items":
+    iid = st.session_state.get("db_item")
+    if iid in gd.items:
+        it = gd.items[iid]
+        with st.container(border=True):
+            h1, h2 = st.columns([5, 1])
+            h1.header(f"📦 {it['name']}")
+            if h2.button("✕ Close", key="i_close"):
+                st.session_state.pop("db_item", None)
+                st.query_params.clear()
+                st.rerun()
+            typ = dbx.item_type(cd, gd, iid)
+            k = st.columns(3)
+            k[0].metric("Type", typ)
+            k[1].metric("Sell price", f"{it.get('sell_gp', 0):,} GP")
+            if prof:
+                k[2].metric("You've found", f"{int(found.get(iid, 0)):,}" if iid in found else "Not yet")
+            if typ == "Chest":
+                st.caption(f"Opening one is worth about {cb.chest_value(gd, iid):,.0f} GP on average "
+                           "(what's inside, at sell price).")
+
+            gear = dbx.gear_facts(cd, iid)
+            if gear:
+                st.subheader("Gear stats")
+                st.caption(f"Slot: {gear['slot']}"
+                           + (f" (also takes up {', '.join(gear['occupies'])})" if gear["occupies"] else "")
+                           + (f" · Needs: {', '.join(gear['requirements'])}" if gear["requirements"] else ""))
+                stats = [{"Bonus": "Attack speed" if k_ == "AttackInterval" else pretty_stat(k_),
+                          "Value": f"{v / 1000:.1f}s per attack" if k_ == "AttackInterval" else f"{v:+,}"}
+                         for k_, v in gear["stats"].items() if v]
+                if stats:
+                    st.dataframe(pd.DataFrame(stats), hide_index=True, width="stretch")
+
+            # Who drops it
+            mon = DROPPED_BY.get(iid) or []
+            chests = IN_CHESTS.get(iid) or []
+            st.subheader("Dropped by")
+            if mon:
+                ev = st.dataframe(pd.DataFrame([{
+                    "Monster": m["name"], "Chance per kill": dbx.one_in(m["chance"]), "%": m["chance"] * 100,
+                    "Quantity": m["qty"],
+                    **({"Kills/hr": round(FIGHT[m["enemy"]]["kills_hr"]) if m["enemy"] in FIGHT else None,
+                        "Per hour": round(FIGHT[m["enemy"]]["kills_hr"] * m["chance"], 1)
+                        if m["enemy"] in FIGHT else None} if prof else {})} for m in mon]),
+                    hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                    key=f"dropby_{iid}",
+                    column_config={"%": st.column_config.ProgressColumn("Chance %", format="%.1f%%",
+                                                                        min_value=0, max_value=100),
+                                   "Per hour": st.column_config.NumberColumn(
+                                       help="How many drops an hour with your gear (kills/hr x chance).")})
+                pick = clicked(ev, f"_dropby_sel_{iid}")
+                if pick is not None:
+                    open_monster(mon[pick]["enemy"])
+            else:
+                st.caption("No monster drops it.")
+            if chests:
+                st.markdown("**Found in chests and packs:** " + ", ".join(
+                    f"{c['name']} ({dbx.one_in(c['chance'])})" for c in chests))
+
+            # What uses it
+            uses = dbx.used_in(rates(), iid)
+            shop = dbx.shop_uses(gd, _shop_costs(), iid)
+            st.subheader("Used in")
+            if uses:
+                ev = st.dataframe(pd.DataFrame([{
+                    "Skill": f"{SKILL_EMOJI.get(u['skill'], '')} {u['skill']}", "Makes / does": u["name"],
+                    "Level": u["level"], "Uses per action": u["per_action"]} for u in uses]),
+                    hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                    key=f"uses_{iid}")
+                pick = clicked(ev, f"_uses_sel_{iid}")
+                if pick is not None:
+                    st.session_state["detail_action"] = uses[pick]["action_id"]
+                    st.switch_page("views/2_Action_detail.py")
+            if shop:
+                st.markdown("**Shop purchases that cost it:** " + ", ".join(
+                    f"{s_['name']} ({s_['qty']:,})" for s_ in shop))
+            if not uses and not shop:
+                st.caption("Nothing uses it: it's safe to sell (unless it's gear you wear).")
+
+            b1, b2 = st.columns(2)
+            if b1.button("Every way to get it (Item finder) →", key="i_finder"):
+                st.session_state["source_item"] = iid
+                st.switch_page("views/3_Item_finder.py")
+            if mon and b2.button(f"Fight {mon[0]['name']} for it →", key="i_fight"):
+                st.session_state["combat_tab_default"] = "2. Best enemies"
+                st.session_state["combat_enemy"] = mon[0]["enemy"]
+                st.switch_page("views/7_Combat.py")
+
+    with st.expander(f"All items ({len(gd.items):,})", expanded=iid not in gd.items):
+        c1, c2, c3 = st.columns([2, 2, 1])
+        q = c1.text_input("Name", placeholder="e.g. oak", key="i_q")
+        types = c2.multiselect("Type", ["Material", "Food", "Chest", "Weapon", "Helmet", "Platebody", "Platelegs",
+                                        "Boots", "Gloves", "Shield", "Amulet", "Ring", "Cape", "Ammo"],
+                               key="i_types", placeholder="All types")
+        not_found = c3.toggle("Not found yet", key="i_nf") if prof else False
+        items = []
+        for i_id, it_ in gd.items.items():
+            n = it_.get("name") or i_id
+            if q and q.lower() not in n.lower():
+                continue
+            if not_found and i_id in found:
+                continue
+            typ = dbx.item_type(cd, gd, i_id)
+            if types and typ not in types:
+                continue
+            items.append({"id": i_id, "Item": n, "Type": typ, "Sell (GP)": it_.get("sell_gp", 0),
+                          "Dropped by": len(DROPPED_BY.get(i_id) or []),
+                          **({"Found": int(found.get(i_id, 0)) if i_id in found else None} if prof else {})})
+        items.sort(key=lambda x: x["Item"])
+        ev = st.dataframe(pd.DataFrame(items).drop(columns=["id"]) if items else pd.DataFrame(),
+                          hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                          key="i_list", column_config={
+                              "Sell (GP)": st.column_config.NumberColumn(format="localized"),
+                              "Dropped by": st.column_config.NumberColumn(help="How many monsters drop it.")})
+        st.caption(f"{len(items):,} items. Click one to open it.")
+        pick = clicked(ev, "_i_list_sel")
+        if pick is not None and pick < len(items):
+            open_item(items[pick]["id"])
+
+sidebar_status()

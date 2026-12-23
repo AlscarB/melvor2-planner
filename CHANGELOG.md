@@ -14,6 +14,12 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-23
+### New: Database
+- Every monster and item in the game, under More → Database, each with its own link (e.g. /database?monster=Hobgolbin)
+- Monsters: stats, special attacks, areas, dungeons and Slayer Masters, every drop with its chance per kill ("1 in 22") and average GP per kill, and how the fight goes with your gear
+- Items: type, sell price, gear stats, which monsters and chests drop it (with drops per hour for you), and what uses it (recipes and shop purchases), or a note that it's safe to sell
+- Search now opens monsters and items here, with buttons on to Combat and the Item finder
+
 ### Improved: Money making explains itself
 - New "Where the GP comes from" column: how much is GP dropped or paid straight to you, and how much is items you'd sell (and which ones)
 - Click a row for the full breakdown: every drop or product per hour, its sell price, its share, and the costs (ingredients, shop tools, food)
