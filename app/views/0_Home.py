@@ -42,25 +42,29 @@ if _latest:
     b_.page_link("views/15_Changelog.py", label="All updates")
 
 # ---------------------------------------------------------------------
-# Start here
+# Your dashboard (with a save) or Start here (without one)
 # ---------------------------------------------------------------------
-with st.container(border=True):
-    st.subheader("Start here")
-    a, b = st.columns(2)
-    a.markdown(
-        "**1. Load your save** (below). Either upload your `.sav` file, or in the game click the "
-        "**☰ menu** (top right, next to Character) → **Copy Save String to Clipboard**, then paste it "
-        "into the Paste save string tab. Without a save you still get base rates.\n\n"
-        "**2. Pick a skill on the left** (on a phone, tap the arrow at the top left). Each skill has "
-        "its own page: your level and time to the next one, then every action ranked by fastest XP, "
-        "best GP or cheapest XP, split into the game's own areas and categories.")
-    b.markdown(
-        "**Good first stops:**\n"
-        "- **Money making**: your best GP per hour, plus farming, mill and ranch income on top\n"
-        "- **All skills**: the fastest XP and best GP in every skill, side by side\n"
-        "- **Item finder**: every way to get an item, and how long it takes to make from scratch\n"
-        "- **Quests**: what to do next, and what each quest unlocks\n\n"
-        f"Spotted a wrong number? [Tell me on GitHub]({FEEDBACK_URL}).")
+import dashboard_ui                              # noqa: E402
+if profile():
+    dashboard_ui.render()
+else:
+    with st.container(border=True):
+        st.subheader("Start here")
+        a, b = st.columns(2)
+        a.markdown(
+            "**1. Load your save** (below). Either upload your `.sav` file, or in the game click the "
+            "**☰ menu** (top right, next to Character) → **Copy Save String to Clipboard**, then paste it "
+            "into the Paste save string tab. Without a save you still get base rates.\n\n"
+            "**2. Pick a skill on the left** (on a phone, tap the arrow at the top left). Each skill has "
+            "its own page: your level and time to the next one, then every action ranked by fastest XP, "
+            "best GP or cheapest XP, split into the game's own areas and categories.")
+        b.markdown(
+            "**Good first stops:**\n"
+            "- **Money making**: your best GP per hour, plus farming, mill and ranch income on top\n"
+            "- **All skills**: the fastest XP and best GP in every skill, side by side\n"
+            "- **Item finder**: every way to get an item, and how long it takes to make from scratch\n"
+            "- **Quests**: what to do next, and what each quest unlocks\n\n"
+            f"Spotted a wrong number? [Tell me on GitHub]({FEEDBACK_URL}).")
 
 # ---------------------------------------------------------------------
 # 1. Load a save
@@ -183,4 +187,8 @@ for n, skill in enumerate(sorted(gd.guild_ranks)):
 st.success("All set. Pick a skill on the left, or a page from the top bar. "
            "**Money making** and **All skills** are good places to start.")
 
+st.divider()
+_upd = _cl.nice_date(_latest[0]["date"]) if _latest else "-"
+st.caption(f"{SITE_NAME} · site updated {_upd} · game data v{gd.version} · your save never leaves this browser · "
+           f"unofficial fan site, not affiliated with Games by Malcs · [feedback]({FEEDBACK_URL})")
 sidebar_status()

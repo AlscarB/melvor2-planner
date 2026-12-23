@@ -604,14 +604,27 @@ def food_plan(cd, profile, taken_hr, mods=()):
         return None
     sit = Situation()
     pct, flat = total(mods, "PercentHealing", sit), total(mods, "FlatHealing", sit)
-    best = None
-    for fid, raw in cd.gd.combat.get("Food", {}).items():
-        have = profile.get("bank", {}).get(fid, 0)
-        if have <= 0:
-            continue
-        heal = max(1, int(raw["Capabilities"]["MelvorBase:Food"]["BaseHealing"] * (1 + pct) + flat))
-        if best is None or heal > best["heal"]:
-            best = {"food": fid, "heal": heal, "have": have}
+    foods = cd.gd.combat.get("Food", {})
+    bank = profile.get("bank", {})
+
+    def plan(fid):
+        heal = max(1, int(foods[fid]["Capabilities"]["MelvorBase:Food"]["BaseHealing"] * (1 + pct) + flat))
+        return {"food": fid, "heal": heal, "have": bank.get(fid, 0)}
+
+    # The food you have equipped for combat (from the save), if you still have some
+    eq = profile.get("combat_food")
+    if eq in foods and bank.get(eq, 0) > 0:
+        best = plan(eq)
+    else:
+        # Otherwise the stack that heals the most in total (heal x how many you have),
+        # not the single strongest food: 1,300 Lobsters beat 4 Apple Pies
+        best = None
+        for fid in foods:
+            if bank.get(fid, 0) <= 0:
+                continue
+            p_ = plan(fid)
+            if best is None or p_["heal"] * p_["have"] > best["heal"] * best["have"]:
+                best = p_
     if not best:
         return None
     best["per_hr"] = taken_hr / best["heal"]

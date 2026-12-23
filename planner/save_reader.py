@@ -576,6 +576,54 @@ def parse_slayer_tasks(r: Reader):
     return out
 
 
+def _raw_chunk(reg, name: str):
+    """Find one named chunk inside a module's bytes without walking every chunk
+    before it (mid-fight, the Combat module has live fight data that doesn't
+    split into chunks cleanly). Returns the chunk's bytes or None."""
+    blob = bytes(reg.b[reg.i:reg.end])
+    key = bytes([len(name)]) + name.encode()
+    i = blob.find(key)
+    if i < 0:
+        return None
+    i += len(key)
+    size = int.from_bytes(blob[i:i + 4], "little")
+    return blob[i + 4:i + 4 + size]
+
+
+def parse_current_activity(modules) -> dict:
+    """What you were doing when you saved.
+
+    Each skill module has an "Action" chunk whose FIRST byte is 1 for the one
+    skill that's running (checked on three saves: Mining, Astrology, Combat).
+    The ids that follow name what it's doing: the rock, recipe, constellation...
+    (planner code matches them to an action of that skill).
+    Combat: the "Areas" chunk holds the area and then the enemy you're fighting.
+
+    Returns {"skill": "Mining", "ids": [ids in order]} or
+            {"skill": "Combat", "area": id, "enemy": id} or {} if idle."""
+    for name, reg in modules.items():
+        act = _raw_chunk(reg, "Action")
+        if not act or act[0] != 1:
+            continue
+        if name == "Combat":
+            areas = _raw_chunk(reg, "Areas") or b""
+            ids = [m.decode() for m in re.findall(rb"MelvorBase:([A-Za-z0-9_]+)", areas)]
+            return {"skill": "Combat", "area": ids[0] if ids else None, "enemy": ids[1] if len(ids) > 1 else None}
+        ids = [m.decode() for m in re.findall(rb"MelvorBase:([A-Za-z0-9_]+)", act)]
+        return {"skill": name, "ids": ids}
+    return {}
+
+
+def parse_combat_food(modules):
+    """The food equipped for combat (e.g. 'Lobster'), or None."""
+    reg = modules.get("Combat")
+    food = _raw_chunk(reg, "Food") if reg else None
+    if not food or not food[0]:
+        return None
+    m = re.search(rb"MelvorBase:([A-Za-z0-9_]+)", food)
+    return m.group(1).decode() if m else None
+
+
 def xp_to_level(xp: float) -> int:
     for level in range(1, 120):
         if xp < _XP_TABLE[level]:
@@ -613,6 +661,12 @@ def read_save_bytes(raw: bytes) -> dict:
                "bank": {}, "wallet": {}, "value_stats": {}, "item_stats": {},
                "techniques": {}, "agility_shortcuts": set(), "hunting_journal": {},
                "hunting_settings": {}, "ranch": [], "slayer": {}, "farm_plots": {}, "errors": safe.errors}
+
+    # What you were doing when you saved. Read first: walking a module's chunks
+    # below moves its reader to the end, after which its bytes look empty.
+    profile["activity"] = safe(lambda: parse_current_activity(modules), {})
+    # Equipped combat food: the Combat module's "Food" chunk is a flag + the food's id
+    profile["combat_food"] = safe(lambda: parse_combat_food(modules), None)
 
     for name, reg in modules.items():
         # A module's parts are named chunks. Some modules end with an extra

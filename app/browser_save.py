@@ -45,6 +45,18 @@ export default function (component) {
     setStateValue("stored", stored || { none: true });
   }
 
+  // Ctrl+K (Cmd+K on a Mac) anywhere: jump to the search box (set up once per page load)
+  if (!window.__mi2CtrlK) {
+    window.__mi2CtrlK = true;
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key && e.key.toLowerCase() === "k") {
+        const box = document.querySelector(".st-key-home_search input") ||
+                    document.querySelector(".st-key-global_search input");
+        if (box) { e.preventDefault(); box.focus(); box.click(); }
+      }
+    });
+  }
+
   // 2. Do a queued command once (the nonce stops it running twice)
   const c = data && data.cmd;
   if (c && c.nonce && window.__mi2SaveDone !== c.nonce) {

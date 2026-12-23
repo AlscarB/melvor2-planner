@@ -14,6 +14,16 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-23
+### New: Home dashboard
+- With a save loaded, Home shows what you were doing when you saved: skilling (XP/hr, GP/hr, time to next level, how long your ingredients last) or combat (kills/hr, GP/hr, XP/hr, how long your food lasts, Slayer task progress and time left)
+- Account at a glance: total level and XP, Completion %, collection, shop upgrades bought and how many you can buy now, pets, closest Mastery Guild rank, most trained skill
+- Next level-ups: the skills closest to their next level, with the method; click to open the skill
+- Press Ctrl+K anywhere to jump to search
+
+### Fixed: Food uses what you have equipped
+- Combat now reads your equipped food from the save (e.g. your Lobsters), instead of picking your single strongest food even if you only had a few
+- With nothing equipped, it uses the food stack that heals the most in total
+
 ### New: Best in slot
 - The gear optimiser can pick from gear you own, any gear you can wear now, or the best in the game at any level
 - Gear you don't own yet is marked 🛒 with where to get it (bank upgrade, which skill makes it, who drops it); click it to open its Database page
