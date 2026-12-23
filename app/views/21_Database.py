@@ -14,6 +14,7 @@ import streamlit as st
 from common import (setup_page, sidebar_status, game_data, profile, rates, item_sources, combat_data,
                     pretty_stat, SKILL_EMOJI, query)
 from planner import database as dbx, combat as cb
+from planner import drop_time as dt
 from planner.progress import task_text
 
 setup_page("Database", "📚")
@@ -100,6 +101,70 @@ if dict(st.query_params) != _want:
     st.query_params.from_dict(_want)
     st.session_state["_db_qp"] = (("m" if kind == "Monsters" else "i"), _cur) if _cur else None
 
+# Drop-time columns (planner/drop_time.py): shared help text and the note under each table
+DROP_TIME_HELP = {
+    "Kills (avg)": st.column_config.TextColumn(help="Kills it takes on average (1 / chance). Blank for drops commoner than 1 in 2."),
+    "Time (avg)": st.column_config.TextColumn(help="Average time to get one, at your kill speed."),
+    "50% by": st.column_config.TextColumn(help="Half of players have it by this time."),
+    "90% by": st.column_config.TextColumn(help="9 in 10 players have it by this time."),
+}
+
+
+def _drop_time_note(kills_hr, danger=None):
+    if not prof:
+        return "Load your save to turn kills into times at your own kill speed."
+    if not kills_hr:
+        return "No times: this monster isn't in an area you can fight normally."
+    text = (f"Times use your {kills_hr:,.0f} kills/hr. Every kill is a fresh roll, so you're never \"due\" "
+            "a drop: the average wait is the same however long you've been going.")
+    if danger == "Too risky":
+        text = "⚠️ This fight is marked Too risky for you, so these times may not be reachable. " + text
+    return text
+
+
+def dry_streak_box(iid, mon):
+    """'How unlucky am I?': pick the monster you're farming and how many kills
+    you've done without the drop. Starts on your quickest monster, with your
+    kill count from the save."""
+    rare = [m for m in mon if 0 < m["chance"] < 1]
+    if not rare:
+        return
+    fastest = min(rare, key=lambda m: (dt.hours(dt.avg_kills(m["chance"]),
+                                                (FIGHT.get(m["enemy"]) or {}).get("kills_hr")) or 1e18,
+                                       -m["chance"]))
+    with st.expander("🎲 Still waiting for it? Check your luck", expanded=bool(prof) and iid not in found):
+        c1, c2 = st.columns([2, 1])
+        names = [m["name"] for m in rare]
+        pick = c1.selectbox("Monster you're farming", range(len(rare)), format_func=lambda i: names[i],
+                            index=rare.index(fastest), key=f"dry_mon_{iid}")
+        m = rare[pick]
+        start = int(kills.get(m["enemy"], 0)) if iid not in found else 0
+        done = c2.number_input("Kills so far without it", min_value=0, value=start, step=50,
+                               key=f"dry_kills_{iid}_{m['enemy']}",
+                               help="Starts at your total kills of this monster from your save (if you "
+                                    "haven't found the item yet).")
+        kh = (FIGHT.get(m["enemy"]) or {}).get("kills_hr")
+        d = dt.dry_streak(m["chance"], done, kh)
+        p = m["chance"]
+        if done == 0:
+            st.markdown(f"It's {dbx.one_in(p)} per kill: about **{dt.avg_kills(p):,.0f} kills** on average"
+                        + (f" (**{dt.fmt_hours(d['avg_left_hours'])}** at your {kh:,.0f} kills/hr)." if kh else "."))
+        else:
+            luck = ("about average" if 0.35 <= d["share"] <= 0.65 else
+                    "on the lucky side so far, it's early days" if d["share"] < 0.35 else
+                    "unlucky" if d["share"] < 0.9 else "very unlucky" if d["share"] < 0.99 else "extremely unlucky")
+            st.markdown(f"After **{done:,} kills**, **{d['share']:.0%}** of players would have it by now, "
+                        f"so you're {luck}.")
+            if d["next_share"]:
+                st.markdown(f"In **{d['kills_left']:,} more kills**"
+                            + (f" (about {dt.fmt_hours(d['hours_left'])})" if kh else "")
+                            + f", {d['next_share']:.0%} of players would have it.")
+        st.caption("Your next kill has the same chance as your first: on average it's still "
+                   f"{dt.avg_kills(p):,.0f} more kills"
+                   + (f" ({dt.fmt_hours(d['avg_left_hours'])})" if kh else "")
+                   + " from any point, however long you've been going.")
+
+
 # =====================================================================
 # Monsters
 # =====================================================================
@@ -146,18 +211,22 @@ if kind == "Monsters":
             st.caption((f"Also drops {coin_text} every kill. " if coin_text else "")
                        + f"On average a kill is worth about **{avg_gp:,.0f} GP** (items at sell price). "
                          "Click a drop to open it.")
+            kh = (FIGHT.get(eid) or {}).get("kills_hr")         # your kills/hr here (None without a save)
             if rows:
                 ev = st.dataframe(pd.DataFrame([{
                     "Item": r["name"] + (" (chest)" if r["chest"] else ""), "Chance": dbx.one_in(r["chance"]),
                     "%": r["chance"] * 100, "Quantity": r["qty"], "Each (GP)": round(r["each"]),
                     "GP per kill": round(r["gp"], 1),
+                    **dt.columns(r["chance"], kh),
                     **({"Found": "✓" if r["item"] in found else ""} if prof else {})} for r in rows]),
                     hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
                     key=f"drops_{eid}",
                     column_config={"%": st.column_config.ProgressColumn("Chance %", format="%.1f%%",
                                                                         min_value=0, max_value=100),
                                    "Each (GP)": st.column_config.NumberColumn(
-                                       format="localized", help="Sell price. Chests: average value of what's inside.")})
+                                       format="localized", help="Sell price. Chests: average value of what's inside."),
+                                   **DROP_TIME_HELP})
+                st.caption(_drop_time_note(kh, (FIGHT.get(eid) or {}).get("danger")))
                 pick = clicked(ev, f"_drops_sel_{eid}")
                 if pick is not None:
                     open_item(rows[pick]["item"])
@@ -281,17 +350,22 @@ if kind == "Items":
                     "Monster": m["name"], "Chance per kill": dbx.one_in(m["chance"]), "%": m["chance"] * 100,
                     "Quantity": m["qty"],
                     **({"Kills/hr": round(FIGHT[m["enemy"]]["kills_hr"]) if m["enemy"] in FIGHT else None,
-                        "Per hour": round(FIGHT[m["enemy"]]["kills_hr"] * m["chance"], 1)
-                        if m["enemy"] in FIGHT else None} if prof else {})} for m in mon]),
+                        "Danger": FIGHT[m["enemy"]]["danger"] if m["enemy"] in FIGHT else "-"} if prof else {}),
+                    **dt.columns(m["chance"], (FIGHT.get(m["enemy"]) or {}).get("kills_hr"))} for m in mon]),
                     hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
                     key=f"dropby_{iid}",
                     column_config={"%": st.column_config.ProgressColumn("Chance %", format="%.1f%%",
                                                                         min_value=0, max_value=100),
-                                   "Per hour": st.column_config.NumberColumn(
-                                       help="How many drops an hour with your gear (kills/hr x chance).")})
+                                   "Kills/hr": st.column_config.NumberColumn(format="localized"),
+                                   **DROP_TIME_HELP})
+                st.caption("Times use your kill speed against each monster with your current gear, so the "
+                           "fastest monster to farm isn't always the one with the best chance. Every kill is a "
+                           "fresh roll: you're never \"due\" a drop." if prof else
+                           "Load your save to turn kills into times at your own kill speed.")
                 pick = clicked(ev, f"_dropby_sel_{iid}")
                 if pick is not None:
                     open_monster(mon[pick]["enemy"])
+                dry_streak_box(iid, mon)
             else:
                 st.caption("No monster drops it.")
             if chests:

@@ -14,6 +14,12 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-23
+### New: How long until a drop
+- Drop tables now show how many kills a rare drop takes on average, and (with your save) how long that is at your kill speed, plus when half and 9 in 10 players have it
+- On an item's Database page, compare every monster that drops it by time, not just chance
+- "Still waiting for it?": type your kills so far to see how unlucky you are and how long to the next milestone
+- The Combat page's "Drops for" table uses the gear you've picked there, and pinned items show their drop time on Home
+
 ### New: Official patch notes on the Patch notes page
 - A new "What the devs said" view: short summaries of each official update (launch, v0.11.7, v0.11.8, v0.11.9), with what changes in the planner listed first and a link to the full notes
 - The data comparison now also lists updates where no game data changed, instead of leaving them out

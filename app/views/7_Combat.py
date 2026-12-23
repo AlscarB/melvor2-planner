@@ -14,7 +14,9 @@ from common import guide_link, item_sources
 from common import (setup_page, sidebar_status, game_data, profile, rank_overrides, icon, item_name, gp,
                     need_save_note, COMBAT_STYLE)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
-from planner import combat as cb, combat_guild as cg, slayer_plan as sp
+from planner import combat as cb
+from planner import drop_time as dt
+from planner import database as dbx, combat_guild as cg, slayer_plan as sp
 from planner.progress import task_text
 
 setup_page("Combat", "⚔️")
@@ -468,16 +470,28 @@ with tab_enemies:
                             "changing the filters.")
             pick = st.selectbox("Drops for", [r["name"] for r in rows], key="drops_pick")
             r = next(x for x in rows if x["name"] == pick)
+            # Chance per kill of each drop (for the time-to-drop columns, planner/drop_time.py)
+            chance = {d["item"]: d["chance"] for d in dbx.drops(cd, gd, r["enemy"])[0]}
             loot = [{"": icon(item_name(i)), "Item": item_name(i), "Per kill": q, "Per hour": q * r["kills_hr"],
-                     "GP/hr": round(q * r["kills_hr"] * (gd.items.get(i) or {}).get("sell_gp", 0))}
+                     "GP/hr": round(q * r["kills_hr"] * (gd.items.get(i) or {}).get("sell_gp", 0)),
+                     **dt.columns(chance.get(i), r["kills_hr"])}
                     for i, q in sorted(r["loot"].items(), key=lambda kv: -kv[1])]
             loot.insert(0, {"": icon("GP"), "Item": "Coins", "Per kill": r["coins_per_kill"],
-                            "Per hour": r["coins_per_kill"] * r["kills_hr"], "GP/hr": round(r["coins_per_kill"] * r["kills_hr"])})
+                            "Per hour": r["coins_per_kill"] * r["kills_hr"], "GP/hr": round(r["coins_per_kill"] * r["kills_hr"]),
+                            **dt.columns(None)})
             st.dataframe(pd.DataFrame(loot), hide_index=True, use_container_width=True,
                          column_config={"": st.column_config.ImageColumn(width="small"),
                                         "Per kill": st.column_config.NumberColumn(format="%.3f"),
                                         "Per hour": st.column_config.NumberColumn(format="%.1f"),
-                                        "GP/hr": st.column_config.NumberColumn(format="localized")})
+                                        "GP/hr": st.column_config.NumberColumn(format="localized"),
+                                        "Kills (avg)": st.column_config.TextColumn(
+                                            help="Kills it takes on average (1 / chance). Blank for drops commoner than 1 in 2."),
+                                        "50% by": st.column_config.TextColumn(
+                                            help="Half of players have it by this time."),
+                                        "90% by": st.column_config.TextColumn(
+                                            help="9 in 10 players have it by this time.")})
+            st.caption("Drop times use this setup's kill speed. Every kill is a fresh roll, so you're never "
+                       "\"due\" a drop. For a chest, the time is to get the chest, not what's inside it.")
             if r["specials"]:
                 note = f"{r['name']}'s special attacks: {', '.join(r['specials'])} (counted in the danger numbers"
                 if r["dot_hr"]:

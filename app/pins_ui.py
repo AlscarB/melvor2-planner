@@ -82,6 +82,11 @@ def _hrs(h):
     return f"{m // 1440} days"
 
 
+def dbx_one_in(p):
+    from planner.database import one_in
+    return one_in(p)
+
+
 def status(pin, ctx):
     """(title, one-line status, done?) for a pin. ctx = shared lookups (see render)."""
     gd, prof = ctx["gd"], ctx["prof"]
@@ -98,8 +103,26 @@ def status(pin, ctx):
         if top:
             h = hours_to_first(top)
             way = f" · quickest: {top['name']}" + (f" (first in ~{_hrs(h)})" if h is not None and h > 0 else "")
+            # Monster drops: say on average, and when 9 in 10 players have it (planner/drop_time.py)
+            if top["kind"] == "enemy" and top.get("chance") and top.get("cycle_ms") and not found:
+                from planner import drop_time as dt
+                kh = 3_600_000 / top["cycle_ms"]                # kills per hour
+                p = top["chance"]
+                way = (f" · quickest: {top['name']} ({dbx_one_in(p)}): ~{_hrs(dt.hours(dt.avg_kills(p), kh))} "
+                       f"on average, 9 in 10 players by {_hrs(dt.hours(dt.kills_for(p, 0.9), kh))}")
         elif not found:
-            way = " · no source you can use yet"
+            # Only monsters the planner thinks are Too risky (it assumes your first stance and no prayers,
+            # so it can be cautious): still show the fastest one, with a warning
+            risky = [s_ for s_ in ctx["sources"].get(i, []) if s_["kind"] == "enemy" and s_.get("danger") == "Too risky"
+                     and not s_.get("needs") and s_.get("chance") and s_.get("cycle_ms")]
+            if risky:
+                from planner import drop_time as dt
+                s_ = min(risky, key=lambda x: x["cycle_ms"] / x["chance"])     # least time per drop
+                kh, p = 3_600_000 / s_["cycle_ms"], s_["chance"]
+                way = (f" · {s_['name']} ⚠️ marked Too risky ({dbx_one_in(p)}): ~{_hrs(dt.hours(dt.avg_kills(p), kh))} "
+                       f"on average, 9 in 10 players by {_hrs(dt.hours(dt.kills_for(p, 0.9), kh))}")
+            else:
+                way = " · no source you can use yet"
         return name, (f"✓ found · {have:,} in bank" if found else "Not found yet") + way, found
     if k == "monster":
         raw = gd.combat.get("Enemy", {}).get(i) or {}
