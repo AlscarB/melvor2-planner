@@ -59,6 +59,87 @@ def _svg(parts, h):
             f'xmlns="http://www.w3.org/2000/svg" font-family="sans-serif">{"".join(parts)}</svg>')
 
 
+
+
+# ---------------------------------------------------------------------
+# "Save picture": one PNG with the title, diagram, results and sum
+# ---------------------------------------------------------------------
+# The page body scrolls inside its own box, so browser screenshots cut it
+# off. Instead the picture is rebuilt as one SVG (a picture format made of
+# shapes and text) and the visitor's browser turns it into a PNG (canvas),
+# so the server needs nothing extra installed.
+
+def _wrap(text, width=96):
+    """Split text into lines of about `width` characters (SVG has no word wrap)."""
+    words, lines, cur = text.split(), [], ""
+    for w in words:
+        if len(cur) + len(w) + 1 > width and cur:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = f"{cur} {w}".strip()
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def _esc(t):
+    return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def save_button(key, title, diagram_svg, lines, filename):
+    """A button that downloads title + diagram + text lines as a PNG.
+    diagram_svg = the <svg ...> the page shows; lines = plain-text lines
+    (a line starting with '##' is drawn bold, '' leaves a gap)."""
+    import re as _re
+    import streamlit.components.v1 as components
+    m = _re.search(r'viewBox="0 0 (\d+) (\d+)"', diagram_svg)
+    dw, dh = (int(m.group(1)), int(m.group(2))) if m else (900, 400)
+    W = 940
+    scale = min(1.0, (W - 40) / dw)
+    inner = _re.sub(r"^<svg[^>]*>|</svg>$", "", diagram_svg.strip())
+    y = 70
+    body = [f'<text x="20" y="42" fill="#f2c14e" font-size="26" font-weight="700">{_esc(title)}</text>',
+            f'<g transform="translate(20,{y}) scale({scale})">{inner}</g>']
+    y += dh * scale + 30
+    for ln in lines:
+        if ln == "":
+            y += 10
+            continue
+        bold = ln.startswith("##")
+        for part in _wrap(ln.lstrip("# "), 100):
+            body.append(f'<text x="20" y="{y}" fill="{"#f0f0f0" if bold else "#cfcfcf"}" font-size="16" '
+                        f'{"font-weight=\"700\"" if bold else ""}>{_esc(part)}</text>')
+            y += 24
+    y += 14
+    body.append(f'<text x="20" y="{y}" fill="#7d8590" font-size="13">melvor2-planner.streamlit.app</text>')
+    H = int(y + 16)
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
+           f'font-family="sans-serif"><rect width="100%" height="100%" fill="#1b1a17"/>{"".join(body)}</svg>')
+    import json as _json
+    # The button runs in a small sandboxed frame: draw the SVG onto a canvas at 2x and download it
+    components.html(f"""
+<button id="b" style="background:#2b2a26;color:#f2c14e;border:1px solid #6b5a2e;border-radius:8px;
+ padding:6px 14px;font:14px sans-serif;cursor:pointer">💾 Save picture (PNG)</button>
+<script>
+const svg = {_json.dumps(svg)};
+document.getElementById('b').onclick = () => {{
+  const img = new Image();
+  img.onload = () => {{
+    const c = document.createElement('canvas');
+    c.width = {W} * 2; c.height = {H} * 2;
+    const g = c.getContext('2d'); g.scale(2, 2); g.drawImage(img, 0, 0);
+    c.toBlob(b => {{
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(b); a.download = {_json.dumps(filename)};
+      document.body.appendChild(a); a.click(); a.remove();
+    }}, 'image/png');
+  }};
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}};
+</script>""", height=46)
+
+
 # ---------------------------------------------------------------------
 # Priority Angler + Junk Reroll Chance (Fishing)
 # ---------------------------------------------------------------------
@@ -128,14 +209,16 @@ def priority_angler(key="pa"):
         parts.append(_box(470, 360, 300, 110, f"Catch {fish_txt}", _pct((1 - first) * s_norm),
                          ("" if w >= 1 else f"{name(pri)}: {_pct((1 - first) * s_norm * w)}"), GREEN))
         parts.append(_box(800, 360, 190, 110, "Junk", _pct(junk), None, RED))
-        st.markdown(_svg(parts, 480), unsafe_allow_html=True)
+        tree_svg = _svg(parts, 480)
+        st.markdown(tree_svg, unsafe_allow_html=True)
     else:
         parts.append(_box(450, 10, 260, 50, "Each catch", colour=GREY))
         parts.append(_branch(450, 60, 260, 150, _pct(s_norm), GREEN))
         parts.append(_branch(450, 60, 680, 150, _pct(1 - s_norm), RED))
         parts.append(_box(260, 150, 320, 110, "Catch a fish", _pct(s_norm), "one roll only", GREEN))
         parts.append(_box(680, 150, 260, 110, "Junk", _pct(1 - s_norm), None, RED))
-        st.markdown(_svg(parts, 270), unsafe_allow_html=True)
+        tree_svg = _svg(parts, 270)
+        st.markdown(tree_svg, unsafe_allow_html=True)
 
     # The results, with and without the priority fish
     rows = "".join(
@@ -146,14 +229,22 @@ def priority_angler(key="pa"):
         f"<th align=left>{'With ' + name(pri) + ' as priority' if pri else 'Now'}</th></tr>{rows}"
         f"<tr><td>Junk</td><td>{_pct(plain_junk)}</td><td><b>{_pct(junk)}</b></td></tr></table>",
         unsafe_allow_html=True)
+    sum_text = ""
     if pri:
         w = shares[pri]
-        st.caption(
+        sum_text = (
             f"The sum: {name(pri)} = {_pct(f)} × {_pct(w)} (first roll) + {_pct(1 - f * w)} × {_pct(s_norm)} × "
             f"{_pct(w)} (second roll) = {_pct(fish[pri])}. A normal attempt is a fish {_pct(s_norm)} of the time: "
             f"1 − (1 − {_pct(f)}) × (1 − {_pct(rr)}). Junk = {_pct(1 - f * w)} × {_pct(1 - s_norm)}. "
             "XP is the same for every catch, fish or junk, so this helps GP, not XP. Special items are rolled "
             "once per catch, separately.")
+        st.caption(sum_text)
+    save_button(key, f"Priority Angler: {zone['name']}", tree_svg,
+                [f"## Fish chance {_pct(f)} · Junk Reroll {_pct(rr)} · priority: {name(pri) if pri else 'none'}", ""]
+                + [f"{name(i)}{' (priority)' if i == pri else ''}: {_pct(plain[i])} with no priority → "
+                   f"{_pct(fish[i])}" for i in fish_ids]
+                + [f"Junk: {_pct(plain_junk)} → {_pct(junk)}", "", sum_text],
+                f"priority-angler-{zone['name'].lower().replace(' ', '-')}.png")
 
 
 # ---------------------------------------------------------------------
@@ -187,7 +278,7 @@ def _grid(n_hit, colour, label_hit, label_miss, total=100):
         f'fill="{colour if i in hit else "#3a3f47"}"/>' for i in range(total))
     legend = (f'<text x="280" y="40" fill="{colour}" font-size="16" font-weight="600">■ {label_hit}: {n_hit}</text>'
               f'<text x="280" y="68" fill="#9aa3ad" font-size="16">■ {label_miss}: {total - n_hit}</text>')
-    return f'<svg viewBox="0 0 560 262" width="100%" style="max-width:560px">{cells}{legend}</svg>'
+    return f'<svg viewBox="0 0 560 262" width="100%" style="max-width:560px" font-family="sans-serif">{cells}{legend}</svg>'
 
 
 # ---------------------------------------------------------------------
@@ -204,17 +295,22 @@ def doubling(key="dbl", skill=None):
     d = st.slider("Doubling Chance", 0.0, 1.0, round(min(d0, 1.0), 2), 0.01, key=f"{key}_{row['action_id']}_d",
                   format="%.2f", help="Yours for this action is filled in from your save.")
     n = round(d * 100)
-    st.markdown(_grid(n, GREEN, "doubled", "normal"), unsafe_allow_html=True)
+    grid_svg = _grid(n, GREEN, "doubled", "normal")
+    st.markdown(grid_svg, unsafe_allow_html=True)
     per_hr = 3_600_000 / row["cycle_ms"]
     main = next(o for o in row["outputs"] if o[1] == "primary")
     base_each = main[3] / (1 + min(d0, 1.0))                 # this action's amount with no doubling
     gd, _ = game_data()
     nm = (gd.items.get(main[0]) or {}).get("name", main[0])
-    st.markdown(f"Out of 100 actions, about **{n} give double**. On average each action gives "
-                f"**{1 + d:.2f}×** the product: **{base_each * (1 + d) * per_hr:,.0f} {nm}/hr** instead of "
-                f"{base_each * per_hr:,.0f} with no doubling.")
-    st.caption("XP isn't doubled: you get the same XP per action, just more items. "
-               "The sum: items per action = amount × (1 + Doubling Chance).")
+    summary = (f"Out of 100 actions, about {n} give double. On average each action gives {1 + d:.2f}× the "
+               f"product: {base_each * (1 + d) * per_hr:,.0f} {nm}/hr instead of {base_each * per_hr:,.0f} "
+               "with no doubling.")
+    st.markdown(summary.replace(f"about {n} give double", f"about **{n} give double**"))
+    note = ("XP isn't doubled: you get the same XP per action, just more items. "
+            "The sum: items per action = amount × (1 + Doubling Chance).")
+    st.caption(note)
+    save_button(key, f"Doubling Chance {_pct(d)}: {row['name']}", grid_svg, [summary, "", note],
+                f"doubling-{row['name'].lower().replace(' ', '-')}.png")
 
 
 # ---------------------------------------------------------------------
@@ -231,7 +327,8 @@ def preservation(key="pres", skill=None):
     p = st.slider("Preservation Chance", 0.0, 0.95, round(min(p0, 0.95), 2), 0.01,
                   key=f"{key}_{row['action_id']}_p", format="%.2f")
     n = round(p * 100)
-    st.markdown(_grid(n, GREEN, "nothing used", "ingredients used"), unsafe_allow_html=True)
+    grid_svg = _grid(n, GREEN, "nothing used", "ingredients used")
+    st.markdown(grid_svg, unsafe_allow_html=True)
     gd, _ = game_data()
     lines = []
     for item, q in row["inputs"]:
@@ -241,9 +338,13 @@ def preservation(key="pres", skill=None):
                      f"so 1,000 of them last **{1000 / (base_q * (1 - p)):,.0f} actions** instead of "
                      f"{1000 / base_q:,.0f}")
     st.markdown(f"Out of 100 actions, about **{n} use nothing**.\n\n" + "\n".join(lines))
-    st.caption("The sum: ingredients used = amount × (1 − Preservation Chance), and a stack lasts "
-               "1 ÷ (1 − Preservation Chance) times as long. **Food Preservation Chance** works the same way for "
-               "the food you eat (Thieving, Agility, combat).")
+    note = ("The sum: ingredients used = amount × (1 − Preservation Chance), and a stack lasts "
+            "1 ÷ (1 − Preservation Chance) times as long. Food Preservation Chance works the same way for "
+            "the food you eat (Thieving, Agility, combat).")
+    st.caption(note)
+    save_button(key, f"Preservation Chance {_pct(p)}: {row['name']}", grid_svg,
+                [f"Out of 100 actions, about {n} use nothing.", ""] + [ln.lstrip("- ").replace("**", "") for ln in lines]
+                + ["", note], f"preservation-{row['name'].lower().replace(' ', '-')}.png")
 
 
 # ---------------------------------------------------------------------
@@ -274,14 +375,19 @@ def woodcutting(key="wc", skill="Woodcutting"):
     for x, title, pr, small, col in xs:
         parts.append(_branch(450, 60, x, 150, _pct(pr), col if pr > 0 else GREY))
         parts.append(_box(x, 150, 200, 110, title, _pct(pr), small, col if pr > 0 else GREY))
-    st.markdown(_svg(parts, 280), unsafe_allow_html=True)
+    tree_svg = _svg(parts, 280)
+    st.markdown(tree_svg, unsafe_allow_html=True)
     hits = M.expected_tree_hits(health, ic, ws, dd)
     secs = ex.get("hit_ms", row["cycle_ms"] / max(ex.get("hits_per_tree", 1), 1)) / 1000
-    st.markdown(f"**{row['name']}** has **{health} health**: **{health} hits** with none of these, "
-                f"**{hits:.1f} hits** on average with them. At {secs:g}s a hit that's **{hits * secs:.1f}s per log "
-                f"drop** instead of {health * secs:.1f}s, **{health / hits:.2f}×** as many logs and XP per hour.")
-    st.caption("Worked out exactly, hit by hit, the same way the game rolls them (the tables on this site use "
-               "this same sum). Instant Cut is rolled first, then Weak Spot, then Double Damage.")
+    summary = (f"{row['name']} has {health} health: {health} hits with none of these, {hits:.1f} hits on average "
+               f"with them. At {secs:g}s a hit that's {hits * secs:.1f}s per log drop instead of "
+               f"{health * secs:.1f}s, {health / hits:.2f}× as many logs and XP per hour.")
+    st.markdown(summary)
+    note = ("Worked out exactly, hit by hit, the same way the game rolls them (the tables on this site use "
+            "this same sum). Instant Cut is rolled first, then Weak Spot, then Double Damage.")
+    st.caption(note)
+    save_button(key, f"Woodcutting: {row['name']}", tree_svg, [summary, "", note],
+                f"woodcutting-{row['name'].lower().replace(' ', '-')}.png")
 
 
 # ---------------------------------------------------------------------
@@ -315,17 +421,25 @@ def hunting_traps(key="trap", skill="Hunting"):
                     f'<text x="{x + 30}" y="{192 - h}" text-anchor="middle" fill="#e8e8e8" font-size="14">{_pct(p_at)}</text>'
                     f'<text x="{x + 30}" y="222" text-anchor="middle" fill="#cfcfcf" font-size="14">#{k}</text>'
                     f'<text x="{x + 30}" y="242" text-anchor="middle" fill="#8a93a3" font-size="12">by: {p_by:.0%}</text>')
-    st.markdown(f'<svg viewBox="0 0 880 252" width="100%" style="max-width:880px">'
-                f'<text x="0" y="14" fill="#9aa3ad" font-size="14">Chance it\'s caught on attempt #...</text>'
-                f'{"".join(bars)}</svg>', unsafe_allow_html=True)
+    chart_svg = (f'<svg viewBox="0 0 880 252" width="100%" style="max-width:880px" font-family="sans-serif">'
+                 f'<text x="0" y="14" fill="#9aa3ad" font-size="14">Chance it\'s caught on attempt #...</text>'
+                 f'{"".join(bars)}</svg>')
+    st.markdown(chart_svg, unsafe_allow_html=True)
     keep = ex.get("trap_preserve", 0.0)
     traps = 0 if ex.get("trapless") else attempts * (1 - keep)
     st.markdown(f"On average **{attempts:.2f} attempts** per catch, with **{retracks:.2f} re-tracks** (misses "
                 f"without a reattempt)." + (f" That uses **{traps:.2f} {ex.get('trap_name') or 'traps'}** per catch "
                                            f"({keep:.0%} preservation)." if not ex.get("trapless") else
                                            " Trapless: no traps used."))
-    st.caption("The 'by' line is the chance you've caught it by that attempt. The sum: attempt k hits with "
-               "(first-try chance + (k − 1) × bonus per miss). The Hunting tables use this same loop.")
+    note = ("The 'by' line is the chance you've caught it by that attempt. The sum: attempt k hits with "
+            "(first-try chance + (k − 1) × bonus per miss). The Hunting tables use this same loop.")
+    st.caption(note)
+    save_button(key, f"Trap attempts: {row['name']}", chart_svg,
+                [f"## First try {_pct(first)} · +{_pct(step)} per miss · {_pct(re_)} reattempt", "",
+                 f"On average {attempts:.2f} attempts per catch, with {retracks:.2f} re-tracks."
+                 + (f" {traps:.2f} {ex.get('trap_name') or 'traps'} used per catch." if not ex.get("trapless") else
+                    " Trapless: no traps used."), "", note],
+                f"trap-attempts-{row['name'].lower().replace(' ', '-').replace('(', '').replace(')', '')}.png")
 
 
 # ---------------------------------------------------------------------

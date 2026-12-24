@@ -19,6 +19,7 @@ links it to Patch notes. Anything inside these arrows is ignored.
 - **Woodcutting**: tree health against Instant Cut, Weak Spot and Double Damage, and the hits per tree that gives
 - **Hunting traps**: the chance of catching on attempt 1, 2, 3..., with the bonus after each miss, reattempts and traps used
 - Each skill page has a "How it works" section with the pictures for that skill, the Effects view shows one for any effect it explains, and a new Guide topic has them all
+- A "Save picture (PNG)" button under each one saves the whole explanation (title, diagram, results and the sum) as one image, ready to share
 
 ### Fixed: Fishing with Priority Angler and Junk Reroll
 - Fishing rates now roll catches the way the game does: with the Skilled Angler rank, anything that isn't your priority fish (junk included) gets a second attempt, and Junk Reroll Chance gives every normal attempt another chance at a fish. Before, both were ignored
