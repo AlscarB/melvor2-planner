@@ -14,6 +14,19 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-24
+### Fixed: Fishing special items
+- Special items (caskets, bait boxes, coral...) now work like the game: they're tried rarest first and only the first that hits counts, Second Special Item Chance gives another roll after a hit, and Doubling Chance doubles them. Before, each was counted on its own, the second roll was missed and they were never doubled
+
+### New: Seven more "How it works" pictures
+- **Thieving**: stealth against perception, fails, stuns and Stun Avoidance, and stages with Skip Stage
+- **Mining**: the chance the ore comes on hit 1, 2, 3..., and why it's guaranteed by the last
+- **Steps and Skip Step** (Smithing, Crafting, Fletching, Runecrafting, Beastcrafting)
+- **Cooking**: cook against burn, with Preservation and Preservation on Fail (now on the Cooking page too)
+- **Agility**: every obstacle's success chance along the course, with fails and restarts per lap
+- **Hunting tracking**: the three survey tries (the third is sure) and Skip Tracking Step
+- **Fishing special items**: the rarest-first roll and Second Special Item Chance
+- Each skill page now shows its own picture first, with Doubling and Preservation after
+
 ### New: More "How it works" pictures
 - **Doubling Chance** and **Preservation Chance**: what they do to 100 actions, items per hour and how far a stack goes
 - **Woodcutting**: tree health against Instant Cut, Weak Spot and Double Damage, and the hits per tree that gives

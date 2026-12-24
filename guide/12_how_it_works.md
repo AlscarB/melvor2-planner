@@ -1,7 +1,7 @@
 ---
 title: How it works: pictures of game mechanics
 icon: 🔍
-keywords: how it works, visualiser, picture, chance, doubling, preservation, priority angler, junk reroll, instant cut, weak spot, double damage, trap, reattempt, mechanics
+keywords: how it works, visualiser, picture, chance, doubling, preservation, priority angler, junk reroll, instant cut, weak spot, double damage, trap, reattempt, mechanics, stealth, perception, stun, skip stage, rock break, prospecting, skip step, burn, cooking, agility, obstacle, retry, tracking, survey, special item, casket
 special: visualisers
 ---
 

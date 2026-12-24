@@ -26,6 +26,12 @@ st.caption("Every attempt takes 3 s. Your chance to succeed is (69 + your Cookin
            "high-XP recipe that burns a lot can waste more of your stock than it's worth.")
 need_save_note()
 
+# "How it works" pictures for Cooking (app/visualisers.py), like the other skill pages
+import visualisers as viz  # noqa: E402
+with st.expander("🔍 How it works: " + ", ".join(viz.VISUALISERS[k]["title"].split(" ", 1)[1]
+                                                for k in viz.for_skill("Cooking"))):
+    viz.show(viz.for_skill("Cooking"), key="hiw_Cooking", skill="Cooking")
+
 p = profile()
 bank = (p or {}).get("bank", {})
 recs = ck.recipes(gd, p, rank_overrides())

@@ -213,7 +213,10 @@ def mining(r, m=NO_MODS, level=None):
         for e in MINING_ESSENCES:
             outputs.append((e, "random", ess, ess * hits * dbl))
     return blank(cycle_ms=tick * hits, xp=xp(r["BaseExperience"], m), outputs=outputs,
-                 extra={"hits_per_ore": round(hits, 2)},          # money.py: tools used up per hit
+                 extra={"hits_per_ore": round(hits, 2),           # money.py: tools used up per hit
+                        # for the "How it works" picture (app/visualisers.py)
+                        "break_chance": p, "min_prospect": clamp01(m["FlatMinimumProspecting"]), "hit_ms": tick,
+                        "stone_chance": stone, "essence_chance": ess},
                  note=f"~{hits:.1f} hits/ore, {p:.0%} break")
 
 
@@ -239,6 +242,29 @@ def fishing_chances(f, junk_reroll, shares, priority=None):
         fish[priority] += first
         return fish, rest * (1 - s)
     return {i: s * w for i, w in shares.items()}, 1 - s
+
+
+def fishing_specials(r, m=NO_MODS):
+    """Special items (caskets etc.), FishingActionComponent.cs RollForSpecialItem:
+    the specials are tried rarest first, and the roll STOPS at the first one that hits,
+    so you get at most one per roll. If one hit, SecondSpecialItemChance gives one more
+    roll. Doubling Chance doubles the amount. Returns
+    {"items": [(item, its own chance, chance you get it per catch, amount)],
+     "any": chance of a special on a roll, "second": SecondSpecialItemChance, "rolls": average rolls}."""
+    rows = []
+    for sp in r.get("SpecialProducts", []):
+        c = clamp01(sp["Chance"] + m["FlatSpecialProductChance"] + sp["Chance"] * m["IncreasedSpecialProductChance"])
+        rows.append((strip(sp["Item"]), c, sp["Quantity"] + int(m["FlatSpecialProductQuantity"])))
+    rows.sort(key=lambda x: x[1])
+    second = clamp01(m["SecondSpecialItemChance"])
+    reach, firsts = 1.0, []
+    for item, c, q in rows:                       # chance THIS one is the one that hits on a roll
+        firsts.append((item, c, reach * c, q))
+        reach *= 1 - c
+    any_hit = 1 - reach
+    rolls = 1 + any_hit * second                  # the second roll only happens after a hit
+    return {"items": [(i, c, a * rolls, q) for i, c, a, q in firsts], "per_roll": firsts,
+            "any": any_hit, "second": second, "rolls": rolls}
 
 
 def fishing(r, m=NO_MODS, level=None):
@@ -268,15 +294,16 @@ def fishing(r, m=NO_MODS, level=None):
         outputs.append((item, "primary", chance, chance * avg_qty * dbl))
     if r.get("JunkItem") and junk > 0:
         outputs.append((strip(r["JunkItem"]), "junk", junk, junk * dbl))   # junk can double too
-    for sp in r.get("SpecialProducts", []):
-        chance = clamp01(sp["Chance"] + m["FlatSpecialProductChance"] + sp["Chance"] * m["IncreasedSpecialProductChance"])
-        outputs.append((strip(sp["Item"]), "special", chance, chance * (sp["Quantity"] + int(m["FlatSpecialProductQuantity"]))))
+    specials = fishing_specials(r, m)
+    for item, chance, got, qty in specials["items"]:
+        outputs.append((item, "special", got, got * qty * dbl))
     fish_total = sum(fish.values())
     note = f"{lo/1000:g}-{hi/1000:g}s/catch, {fish_total:.1%} fish"
     if priority or reroll:
         note += f" (base {f:.0%}" + (", priority set" if priority else "") + (f", {reroll:.0%} junk reroll" if reroll else "") + ")"
     return blank(cycle_ms=(lo + hi) / 2, xp=xp(r["BaseExperience"], m), outputs=outputs,
-                 extra={"fish_chance": f, "junk_reroll": reroll, "priority": priority}, note=note)
+                 extra={"fish_chance": f, "junk_reroll": reroll, "priority": priority,
+                        "specials": specials}, note=note)
 
 
 def astrology(c, m=NO_MODS, level=None):
@@ -305,6 +332,7 @@ def thieving(r, m=NO_MODS, level=None):
     stun = math.floor((2000 + m["FlatStunInterval"]) * (1 + m["PercentStunInterval"])) \
         * (1 - clamp01(m["StunAvoidanceChance"]))
     perception = max(0, math.floor((r["Perception"] + m["FlatPerception"]) * (1 + m["PercentPerception"])))
+    stealth = None
     if level is None:
         s = 1.0
     else:
@@ -332,6 +360,11 @@ def thieving(r, m=NO_MODS, level=None):
     return blank(cycle_ms=time_per_success * stages, xp=xp(r["BaseExperience"], m), gp=gp, outputs=outputs,
                  success_model="thieving", difficulty=perception, successes_per_cycle=stages,
                  success_chance=s,
+                 # for the "How it works" picture (app/visualisers.py)
+                 extra={"stealth": stealth, "perception": perception, "attempt_ms": tick,
+                        "stun_full_ms": math.floor((2000 + m["FlatStunInterval"]) * (1 + m["PercentStunInterval"])),
+                        "stun_avoid": clamp01(m["StunAvoidanceChance"]), "max_stages": max_stages,
+                        "skip_stage": clamp01(m["SkipStageChance"]), "successes_per_xp": stages},
                  note=f"{stages:g} steal(s)/XP, fail = {stun/1000:.1f}s stun")
 
 
@@ -373,6 +406,7 @@ def artisan(r, m=NO_MODS, level=None):
     outputs = [(strip(p["Item"]), "primary", p["Chance"], product_qty(p["Quantity"], m) * p["Chance"] * dbl)
                for p in r["Products"]]
     return blank(cycle_ms=tick * ticks, xp=xp(r["BaseExperience"], m), gp=-gold, inputs=inputs, outputs=outputs,
+                 extra={"steps": steps, "skip_step": clamp01(m["SkipStepChance"]), "ticks": ticks, "tick_ms": tick},
                  note=f"{steps} steps/item" if steps > 1 else None)
 
 
@@ -413,6 +447,9 @@ def cooking(r, m=NO_MODS, level=None):
     return blank(cycle_ms=interval_style_b(r["BaseInterval"], m), xp=xp(r["BaseExperience"], m) * s,
                  gp=-gold, inputs=inputs, outputs=outputs, success_model="cooking",
                  difficulty=difficulty, success_chance=s,
+                 extra={"cook_success": s, "preserve": clamp01(m["PreservationChance"]),
+                        "preserve_on_fail": clamp01(m["PreservationChanceOnFail"]), "difficulty": difficulty,
+                        "proficiency": None if level is None else max(0.0, level + m["FlatProficiency"])},
                  note=None)
 
 
@@ -673,7 +710,8 @@ def agility(r, m=NO_MODS, level=None):
 
     per_hr = 3_600_000 / lap_ms
     extra = {"laps_per_hr": round(per_hr, 2), "damage_per_hr": round(damage * per_hr),
-             "fails_per_lap": round(fails, 2)}
+             "fails_per_lap": round(fails, 2), "restarts_per_lap": round(resets, 2),
+             "clean_lap_ms": sum(o["t"] for o in obs), "lap_ms": lap_ms}
     for t, v in tech_xp.items():
         extra[f"{t}_xp_per_hr"] = round(v * per_hr)
     if extra_primary:
@@ -681,7 +719,8 @@ def agility(r, m=NO_MODS, level=None):
     # Per-obstacle table for the Action detail page (shows the bottleneck)
     extra["obstacles"] = [{"Obstacle": i + 1, "Technique": strip(o["o"].get("Technique")) or ("Trap" if o["o"].get("IsTrap") else "-"),
                            "Difficulty": o["o"]["Difficulty"], "Success": round(o["p"] * 100), "Seconds": o["t"] / 1000,
-                           "Shortcut": o["id"] in shortcuts}
+                           "Shortcut": o["id"] in shortcuts,
+                           "Retry": round(o["repeat"] * 100), "Skip": round(o["skip"] * 100)}
                           for i, o in enumerate(obs)]
     hard = min(obs, key=lambda o: o["p"])
     note = f"{len(obs)} obstacles, {lap_ms/1000:.1f}s/lap"
@@ -874,7 +913,10 @@ def hunting(r, m=NO_MODS, level=None):
                         "trap_first": first_try, "trap_fail_step": fail_step, "trap_reattempt": reattempt,
                         "trap_preserve": 0.0 if trapless else clamp01(mm["PreservationChance"]),
                         "trapless": trapless, "trap_name": (trap or {}).get("Name"),
-                        "trap_ms": trap_ms, "retrack_ms": retrack_ticks * track_ms},
+                        "trap_ms": trap_ms, "retrack_ms": retrack_ticks * track_ms,
+                        "survey_chance": pt, "surveys": surveys, "survey_ms": survey_ms,
+                        "steps_min": smin, "steps_max": smax, "skip_track": skip,
+                        "track_ticks": track_ticks, "track_ms": track_ms},
                  note=note)
 
 

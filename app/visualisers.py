@@ -443,10 +443,324 @@ def hunting_traps(key="trap", skill="Hunting"):
 
 
 # ---------------------------------------------------------------------
+# A bar chart of "chance on try 1, 2, 3..." (Mining, Hunting surveys)
+# ---------------------------------------------------------------------
+
+def _bars(values, label, top_label=None, colour=GREEN):
+    """values = [(x label, chance on it, chance by then)]; returns an SVG."""
+    shown = values[:10]
+    top = max((v[1] for v in shown), default=1) or 1
+    bars = []
+    for i, (k, p_at, p_by) in enumerate(shown):
+        h = 170 * p_at / top
+        x = 40 + i * 82
+        bars.append(f'<rect x="{x}" y="{200 - h}" width="60" height="{h}" rx="4" fill="{colour}"/>'
+                    f'<text x="{x + 30}" y="{192 - h}" text-anchor="middle" fill="#e8e8e8" font-size="14">{_pct(p_at)}</text>'
+                    f'<text x="{x + 30}" y="222" text-anchor="middle" fill="#cfcfcf" font-size="14">{k}</text>'
+                    f'<text x="{x + 30}" y="242" text-anchor="middle" fill="#8a93a3" font-size="12">by: {p_by:.0%}</text>')
+    return (f'<svg viewBox="0 0 880 252" width="100%" style="max-width:880px" font-family="sans-serif">'
+            f'<text x="0" y="14" fill="#9aa3ad" font-size="14">{label}</text>{"".join(bars)}</svg>')
+
+
+def _slug(t):
+    return "".join(c if c.isalnum() else "-" for c in t.lower()).strip("-")
+
+
+# ---------------------------------------------------------------------
+# Thieving: stealth vs perception, fails and stuns, Skip Stage
+# ---------------------------------------------------------------------
+
+def thieving(key="thv", skill="Thieving"):
+    st.markdown("**Thieving:** each pickpocket attempt succeeds with **(100 + your stealth) ÷ (100 + their "
+                "perception)**. A fail also **stuns** you for a moment, unless **Stun Avoidance** hits. Some "
+                "targets need several successes (**stages**) before you get XP, and **Skip Stage** can move you two "
+                "stages in one go.")
+    row = _pick_action(key, "Thieving", label="Target")
+    if not row:
+        return
+    ex = row.get("extra") or {}
+    c1, c2, c3 = st.columns(3)
+    stl = c1.number_input("Your stealth", 0, 2000, int(ex.get("stealth") or 1), key=f"{key}_{row['action_id']}_st",
+                          help="Your Thieving level plus stealth bonuses.")
+    per = c2.number_input("Their perception", 0, 2000, int(ex.get("perception") or 0),
+                          key=f"{key}_{row['action_id']}_pe")
+    avoid = c3.slider("Stun Avoidance", 0.0, 1.0, round(ex.get("stun_avoid", 0.0), 2), 0.01,
+                      key=f"{key}_{row['action_id']}_av")
+    sc = min(1.0, (100 + stl) / (100 + per))
+    stun_ms = ex.get("stun_full_ms", 2000)
+    att_ms = ex.get("attempt_ms", row["cycle_ms"])
+    parts = [_box(450, 10, 300, 50, "Each attempt", colour=GREY),
+             _branch(450, 60, 220, 150, _pct(sc), GREEN), _branch(450, 60, 680, 150, _pct(1 - sc), RED),
+             _box(220, 150, 340, 110, "Success", _pct(sc), "loot rolls, a stage done", GREEN),
+             _box(680, 150, 340, 110, "Caught", _pct(1 - sc), "try again", RED),
+             _branch(680, 260, 520, 360, _pct(avoid), GREEN), _branch(680, 260, 820, 360, _pct(1 - avoid), RED),
+             _box(520, 360, 250, 100, "Stun avoided", _pct((1 - sc) * avoid), "no wait", GREEN),
+             _box(820, 360, 150, 100, "Stunned", _pct((1 - sc) * (1 - avoid)), f"{stun_ms / 1000:g}s", RED)]
+    tree_svg = _svg(parts, 480)
+    st.markdown(tree_svg, unsafe_allow_html=True)
+    per_success = att_ms / sc + (1 - sc) / sc * stun_ms * (1 - avoid) if sc > 0 else float("inf")
+    stages = M.expected_stage_successes(int(ex.get("max_stages", 1)), ex.get("skip_stage", 0.0))
+    summary = (f"Stealth {stl} against perception {per}: {_pct(sc)} success. On average {1 / sc:.2f} attempts "
+               f"and {per_success / 1000:.1f}s per success (attempts of {att_ms / 1000:g}s plus stuns). "
+               + (f"This target needs {int(ex.get('max_stages', 1))} stages; with {_pct(ex.get('skip_stage', 0))} "
+                  f"Skip Stage that's {stages:.2f} successes per XP drop." if ex.get("max_stages", 1) > 1 else
+                  "One success gives XP."))
+    st.markdown(summary)
+    note = ("The sum: success = (100 + stealth) ÷ (100 + perception), capped at 100%. Time per success = "
+            "attempt time ÷ success + (fails per success) × stun × (1 − Stun Avoidance).")
+    st.caption(note)
+    save_button(key, f"Thieving: {row['name']}", tree_svg, [summary, "", note], f"thieving-{_slug(row['name'])}.png")
+
+
+# ---------------------------------------------------------------------
+# Mining: the rock breaks early or once progress is full
+# ---------------------------------------------------------------------
+
+def mining(key="min", skill="Mining"):
+    st.markdown("**Mining:** every hit has a **break chance** to give you the ore straight away. A hit that "
+                "doesn't break it still adds that same amount to the rock's progress, so it **always breaks once "
+                "progress is full**. Minimum Prospecting gives every rock a head start.")
+    row = _pick_action(key, "Mining", label="Rock")
+    if not row:
+        return
+    ex = row.get("extra") or {}
+    c1, c2 = st.columns(2)
+    p = c1.slider("Break chance", 0.01, 1.0, round(max(ex.get("break_chance", 0.2), 0.01), 2), 0.01,
+                  key=f"{key}_{row['action_id']}_p")
+    head = c2.slider("Minimum Prospecting (head start)", 0.0, 0.9, round(ex.get("min_prospect", 0.0), 2), 0.01,
+                     key=f"{key}_{row['action_id']}_h")
+    import math as _m
+    n = max(1, _m.ceil((0.9999 - head) / p))      # the hit where progress is full
+    vals, still = [], 1.0
+    for k in range(1, n + 1):
+        on = still * (p if k < n else 1.0)
+        vals.append((f"hit {k}", on, 1 - still + on))
+        still -= on
+    chart = _bars(vals, "Chance the ore comes on hit #...")
+    st.markdown(chart, unsafe_allow_html=True)
+    hits = M.expected_mining_hits(p, head)
+    secs = ex.get("hit_ms", 3000) / 1000
+    summary = (f"{_pct(p)} break chance: on average {hits:.2f} hits per ore ({hits * secs:.1f}s at {secs:g}s a "
+               f"hit). It can't take more than {n} hits, because by then progress is full.")
+    extra_txt = []
+    if ex.get("essence_chance"):
+        extra_txt.append(f"Each hit also has {_pct(ex['essence_chance'])} for each essence")
+    if ex.get("stone_chance"):
+        extra_txt.append(f"{_pct(ex['stone_chance'])} for Stone")
+    if extra_txt:
+        summary += " " + " and ".join(extra_txt) + ", so more hits also means more of those."
+    st.markdown(summary)
+    note = "The sum: hit k gives the ore with (1 − break)^(k − 1) × break, and the last possible hit always does."
+    st.caption(note)
+    save_button(key, f"Mining: {row['name']}", chart, [summary, "", note], f"mining-{_slug(row['name'])}.png")
+
+
+# ---------------------------------------------------------------------
+# Artisan skills: steps and Skip Step Chance
+# ---------------------------------------------------------------------
+
+def skip_steps(key="stp", skill=None):
+    st.markdown("**Smithing, Crafting, Fletching, Runecrafting, Beastcrafting:** some items take several "
+                "**steps** (one tick each). **Skip Step Chance** lets a step also do the next one, as long as "
+                "there's more than one step left.")
+    row = _pick_action(key, skill if skill in ARTISAN_STEPS else None,
+                       keep=lambda r: r["skill"] in ARTISAN_STEPS and (r.get("extra") or {}).get("steps", 1) > 1,
+                       label="Item")
+    if not row:
+        st.caption("Nothing here takes more than one step.")
+        return
+    ex = row.get("extra") or {}
+    steps = int(ex.get("steps", 1))
+    sk = st.slider("Skip Step Chance", 0.0, 1.0, round(ex.get("skip_step", 0.0), 2), 0.01,
+                   key=f"{key}_{row['action_id']}_s")
+    ticks = M.expected_steps(steps, sk)
+    cells = []
+    for i in range(steps):
+        x = 30 + i * 110
+        cells.append(f'<rect x="{x}" y="40" width="90" height="56" rx="10" fill="#23262c" stroke="{GREY}" stroke-width="2"/>'
+                     f'<text x="{x + 45}" y="74" text-anchor="middle" fill="#e8e8e8" font-size="18">Step {i + 1}</text>')
+        if i < steps - 1:
+            cells.append(f'<path d="M{x + 90},68 H{x + 110}" stroke="{GREY}" stroke-width="3"/>')
+        if i < steps - 2 or (i == steps - 2 and steps > 1 and False):
+            cells.append(f'<path d="M{x + 45},40 C{x + 45},4 {x + 265},4 {x + 265},40" fill="none" stroke="{GREEN}" '
+                         f'stroke-width="2.5" stroke-dasharray="6 5"/>'
+                         f'<text x="{x + 155}" y="18" text-anchor="middle" fill="{GREEN}" font-size="14">skip {_pct(sk)}</text>')
+    w = 60 + steps * 110
+    diagram = (f'<svg viewBox="0 0 {max(w, 400)} 110" width="100%" style="max-width:{max(w, 400)}px" '
+               f'font-family="sans-serif">{"".join(cells)}</svg>')
+    st.markdown(diagram, unsafe_allow_html=True)
+    tick_s = ex.get("tick_ms", 2000) / 1000
+    summary = (f"{row['name']}: {steps} steps. With {_pct(sk)} Skip Step that's {ticks:.2f} ticks on average instead "
+               f"of {steps}: {ticks * tick_s:.1f}s per item instead of {steps * tick_s:.1f}s, {steps / ticks:.2f}× as "
+               "many items and as much XP per hour.")
+    st.markdown(summary)
+    note = "The last step can't be skipped (there's nothing after it), which is why it never gets all the way to 1 tick."
+    st.caption(note)
+    save_button(key, f"Skip Step: {row['name']}", diagram, [summary, "", note], f"skip-step-{_slug(row['name'])}.png")
+
+
+# ---------------------------------------------------------------------
+# Cooking: success vs burn, Preservation and Preservation on Fail
+# ---------------------------------------------------------------------
+
+def cooking(key="cook", skill="Cooking"):
+    st.markdown("**Cooking:** each cook succeeds with **(69 + proficiency) ÷ (69 + difficulty)**. A burn gives no "
+                "food and no XP. Ingredients are kept if **Preservation Chance** hits, or, on a burn, if "
+                "**Preservation on Fail** hits.")
+    row = _pick_action(key, "Cooking", label="Recipe")
+    if not row:
+        return
+    ex = row.get("extra") or {}
+    c1, c2, c3 = st.columns(3)
+    sc = c1.slider("Cook success", 0.0, 1.0, round(ex.get("cook_success", 1.0), 2), 0.01, key=f"{key}_{row['action_id']}_s")
+    pr = c2.slider("Preservation", 0.0, 1.0, round(ex.get("preserve", 0.0), 2), 0.01, key=f"{key}_{row['action_id']}_p")
+    pf = c3.slider("Preservation on Fail", 0.0, 1.0, round(ex.get("preserve_on_fail", 0.0), 2), 0.01,
+                   key=f"{key}_{row['action_id']}_f")
+    keep_ok = pr
+    keep_burn = 1 - (1 - pr) * (1 - pf)
+    parts = [_box(450, 10, 300, 50, "Each cook", colour=GREY),
+             _branch(450, 60, 230, 150, _pct(sc), GREEN), _branch(450, 60, 670, 150, _pct(1 - sc), RED),
+             _box(230, 150, 340, 110, "Cooked", _pct(sc), f"ingredients kept {_pct(keep_ok)}", GREEN),
+             _box(670, 150, 340, 110, "Burnt", _pct(1 - sc), f"ingredients kept {_pct(keep_burn)}", RED)]
+    tree_svg = _svg(parts, 280)
+    st.markdown(tree_svg, unsafe_allow_html=True)
+    used = sc * (1 - keep_ok) + (1 - sc) * (1 - keep_burn)
+    summary = (f"{_pct(sc)} of cooks give food and XP. Ingredients are used up {_pct(used)} of the time, so it takes "
+               f"{used / sc if sc else float('inf'):.2f} sets of ingredients per food cooked.")
+    if ex.get("proficiency") is not None:
+        summary += f" (Proficiency {ex['proficiency']:g} against difficulty {ex.get('difficulty', 0):g}.)"
+    st.markdown(summary)
+    note = ("The sum: used = success × (1 − Preservation) + burn × (1 − Preservation) × (1 − Preservation on Fail). "
+            "Preservation on Fail only helps when you burn, so it matters most on hard recipes.")
+    st.caption(note)
+    save_button(key, f"Cooking: {row['name']}", tree_svg, [summary, "", note], f"cooking-{_slug(row['name'])}.png")
+
+
+# ---------------------------------------------------------------------
+# Agility: each obstacle's success along a course
+# ---------------------------------------------------------------------
+
+def agility(key="agi", skill="Agility"):
+    st.markdown("**Agility:** a lap is a run of obstacles. Each has a **success chance** (from your technique "
+                "level against its difficulty). A fail sends you back to **the start**, unless **Retry** hits "
+                "and you just try that obstacle again. **Skip** can jump the next obstacle after a success.")
+    row = _pick_action(key, "Agility", keep=lambda r: bool((r.get("extra") or {}).get("obstacles")), label="Course path")
+    if not row:
+        return
+    ex = row.get("extra") or {}
+    obs = ex.get("obstacles") or []
+    n = len(obs)
+    w = max(460, 40 + n * 120)
+    cells = []
+    for i, o in enumerate(obs):
+        x = 20 + i * 120
+        col = GREEN if o["Success"] >= 100 else (RED if o["Success"] < 75 else "#d9a441")
+        cells.append(f'<rect x="{x}" y="30" width="100" height="92" rx="10" fill="#23262c" stroke="{col}" stroke-width="2.5"/>'
+                     f'<text x="{x + 50}" y="54" text-anchor="middle" fill="#cfcfcf" font-size="14">#{o["Obstacle"]} {o["Technique"][:9]}</text>'
+                     f'<text x="{x + 50}" y="84" text-anchor="middle" fill="{col}" font-size="24" font-weight="700">{o["Success"]}%</text>'
+                     f'<text x="{x + 50}" y="108" text-anchor="middle" fill="#8a93a3" font-size="12">'
+                     f'{"shortcut" if o.get("Shortcut") else (f"retry {o.get("Retry", 0)}%" if o.get("Retry") else "")}</text>')
+        if i < n - 1:
+            cells.append(f'<path d="M{x + 100},76 H{x + 120}" stroke="{GREY}" stroke-width="3"/>')
+    diagram = (f'<svg viewBox="0 0 {w} 140" width="100%" style="max-width:{w}px" font-family="sans-serif">'
+               f'<text x="20" y="18" fill="#9aa3ad" font-size="14">Success chance at each obstacle</text>{"".join(cells)}</svg>')
+    st.markdown(diagram, unsafe_allow_html=True)
+    clean, lap = ex.get("clean_lap_ms", row["cycle_ms"]) / 1000, ex.get("lap_ms", row["cycle_ms"]) / 1000
+    summary = (f"A lap with no fails takes {clean:.1f}s. With your chances it's {lap:.1f}s on average: "
+               f"{ex.get('fails_per_lap', 0):.2f} fails and {ex.get('restarts_per_lap', 0):.2f} restarts per lap, "
+               f"{ex.get('laps_per_hr', 0):.1f} laps an hour.")
+    hard = min(obs, key=lambda o: o["Success"]) if obs else None
+    if hard and hard["Success"] < 100:
+        summary += (f" The weakest is #{hard['Obstacle']} ({hard['Technique']}, {hard['Success']}%): raising that "
+                    "technique helps most.")
+    st.markdown(summary)
+    note = ("Success: 100% once your technique level is at least the obstacle's difficulty; below that, "
+            "0.95^(gap ÷ 2). Traps start at 80%. Worked out exactly for the whole lap, restarts included.")
+    st.caption(note)
+    save_button(key, f"Agility: {row['name']}", diagram, [summary, "", note], f"agility-{_slug(row['name'])}.png")
+
+
+# ---------------------------------------------------------------------
+# Hunting tracking: surveys (3rd is sure) and steps
+# ---------------------------------------------------------------------
+
+def hunting_tracking(key="trk", skill="Hunting"):
+    st.markdown("**Hunting tracking:** first you **survey** for tracks: each try finds them with your tracking "
+                "chance, and the **3rd try always does**. Then you follow the tracks for a number of **steps**. "
+                "**Skip Tracking Step** can do two steps in one.")
+    row = _pick_action(key, "Hunting", label="Animal")
+    if not row:
+        return
+    ex = row.get("extra") or {}
+    c1, c2 = st.columns(2)
+    pt = c1.slider("Tracking chance (each survey)", 0.0, 1.0, round(ex.get("survey_chance", 0.5), 2), 0.01,
+                   key=f"{key}_{row['action_id']}_t")
+    sk = c2.slider("Skip Tracking Step", 0.0, 1.0, round(ex.get("skip_track", 0.0), 2), 0.01,
+                   key=f"{key}_{row['action_id']}_s")
+    vals = [("survey 1", pt, pt), ("survey 2", (1 - pt) * pt, pt + (1 - pt) * pt),
+            ("survey 3", (1 - pt) ** 2, 1.0)]
+    chart = _bars(vals, "Chance the tracks are found on survey #...")
+    st.markdown(chart, unsafe_allow_html=True)
+    surveys = pt + 2 * (1 - pt) * pt + 3 * (1 - pt) ** 2
+    smin, smax = int(ex.get("steps_min", 1)), int(ex.get("steps_max", 1))
+    steps = sum(M.expected_steps(n, sk) for n in range(smin, smax + 1)) / (smax - smin + 1)
+    summary = (f"On average {surveys:.2f} surveys ({surveys * ex.get('survey_ms', 0) / 1000:.1f}s), then "
+               f"{smin}-{smax} steps, which take {steps:.2f} ticks on average with {_pct(sk)} Skip Tracking Step "
+               f"({steps * ex.get('track_ms', 0) / 1000:.1f}s). Then the trap attempts.")
+    st.markdown(summary)
+    note = "The sum: surveys = t + 2(1 − t)t + 3(1 − t)², where t is the tracking chance."
+    st.caption(note)
+    save_button(key, f"Tracking: {row['name']}", chart, [summary, "", note], f"tracking-{_slug(row['name'])}.png")
+
+
+# ---------------------------------------------------------------------
+# Fishing special items: rarest first, one per roll, Second Special Item Chance
+# ---------------------------------------------------------------------
+
+def fishing_specials(key="spc", skill="Fishing"):
+    st.markdown("**Fishing special items** (caskets, bait boxes...) are rolled once per catch, separately from "
+                "the fish. The game tries them **rarest first** and **stops at the first one that hits**, so "
+                "you get at most one per roll. After a hit, **Second Special Item Chance** gives one more roll.")
+    row = _pick_action(key, "Fishing", keep=lambda r: bool(((r.get("extra") or {}).get("specials") or {}).get("items")),
+                       label="Fishing spot")
+    if not row:
+        return
+    sp = (row.get("extra") or {}).get("specials") or {}
+    gd, _ = game_data()
+    name = lambda i: (gd.items.get(i) or {}).get("name", i)
+    second = st.slider("Second Special Item Chance", 0.0, 1.0, round(sp.get("second", 0.0), 2), 0.01,
+                       key=f"{key}_{row['action_id']}_2")
+    per_roll = sp.get("per_roll") or []
+    any_hit = sum(a for _, _, a, _ in per_roll)
+    rolls = 1 + any_hit * second
+    parts = [_box(450, 10, 300, 50, "Each catch: special roll", colour=GREY)]
+    n = len(per_roll) + 1
+    for i, (item, c, a, q) in enumerate(per_roll):
+        x = 90 + i * (720 / max(n - 1, 1))
+        parts.append(_branch(450, 60, x, 150, _pct(a), GREEN))
+        parts.append(_box(x, 150, 190, 110, name(item)[:18], _pct(a), f"own chance {_pct(c)}", GREEN))
+    x = 90 + (n - 1) * (720 / max(n - 1, 1))
+    parts.append(_branch(450, 60, x, 150, _pct(1 - any_hit), GREY))
+    parts.append(_box(x, 150, 190, 110, "Nothing", _pct(1 - any_hit), None, GREY))
+    tree_svg = _svg(parts, 280)
+    st.markdown(tree_svg, unsafe_allow_html=True)
+    lines = [f"{name(i)}: {_pct(a * rolls)} per catch (its own chance {_pct(c)})" for i, c, a, q in per_roll]
+    summary = (f"A special turns up on {_pct(any_hit)} of rolls. With {_pct(second)} Second Special Item Chance "
+               f"that's {rolls:.3f} rolls per catch on average.")
+    st.markdown(summary + "\n\n" + "\n".join(f"- {ln}" for ln in lines))
+    note = ("Because the roll stops at the first hit, a common special is slightly less likely than its own chance "
+            "when a rarer one is listed before it. Doubling Chance doubles the amount.")
+    st.caption(note)
+    save_button(key, f"Fishing specials: {row['name']}", tree_svg, [summary, ""] + lines + ["", note],
+                f"fishing-specials-{_slug(row['name'])}.png")
+
+
+# ---------------------------------------------------------------------
 # The list of pictures: which effects and skills each one explains
 # ---------------------------------------------------------------------
 
 ARTISAN = ["Smithing", "Crafting", "Fletching", "Runecrafting", "Cooking", "Herblore", "Beastcrafting", "Firemaking"]
+ARTISAN_STEPS = ["Smithing", "Crafting", "Fletching", "Runecrafting", "Beastcrafting"]
 VISUALISERS = {
     "priority": {"title": "🎣 Priority Angler and Junk Reroll", "fn": lambda key, skill=None: priority_angler(key),
                  "effects": ["Junk Reroll Chance", "Fish Chance"], "skills": ["Fishing"]},
@@ -454,12 +768,30 @@ VISUALISERS = {
                     "effects": ["Instant Cut Chance", "Weak Spot Chance", "Double Damage Chance"],
                     "skills": ["Woodcutting"]},
     "traps": {"title": "🪤 Trap attempts", "fn": hunting_traps,
-              "effects": ["Trapping Success Chance", "Trap Success Chance", "Trapping Reattempt Chance"],
+              "effects": ["Trapping Success Chance", "Trapping Reattempt Chance"],
               "skills": ["Hunting"]},
     "doubling": {"title": "✖️ Doubling Chance", "fn": doubling, "effects": ["Doubling Chance"],
                  "skills": ["Woodcutting", "Fishing", "Mining", "Hunting", "Thieving", "Farming"] + ARTISAN},
     "preservation": {"title": "🛡️ Preservation Chance", "fn": preservation,
                      "effects": ["Preservation Chance", "Food Preservation Chance"], "skills": ARTISAN + ["Hunting"]},
+    "thieving": {"title": "🥷 Stealth, stuns and stages", "fn": thieving,
+                 "effects": ["Stealth", "Perception", "Stun Avoidance Chance", "Stun Interval"], "skills": ["Thieving"]},
+    "mining": {"title": "⛏️ Rock break chance", "fn": mining,
+               "effects": ["Increase Rock Break Chance", "Minimum Prospecting", "Essence Item Chance",
+                           "Stone Item Chance"], "skills": ["Mining"]},
+    "steps": {"title": "🔨 Steps and Skip Step", "fn": skip_steps, "effects": ["Skip Step Chance"],
+              "skills": ARTISAN_STEPS},
+    "cooking": {"title": "🍳 Burning and Preservation on Fail", "fn": cooking,
+                "effects": ["Preservation Chance On Fail", "Proficiency", "Difficulty"], "skills": ["Cooking"]},
+    "agility": {"title": "🏃 Obstacles, fails and restarts", "fn": agility,
+                "effects": ["Repeat Failed Obstacle Chance", "Skip Obstacle Chance", "Obstacle Difficulty",
+                            "Trap Success Chance", "Keep Obstacle Reward On Fail"], "skills": ["Agility"]},
+    "tracking": {"title": "🐾 Surveys and tracking steps", "fn": hunting_tracking,
+                 "effects": ["Skip Tracking Step Chance", "Tracking Interval"],
+                 "skills": ["Hunting"]},
+    "specials": {"title": "🎁 Special items", "fn": fishing_specials,
+                 "effects": ["Increased Special Product Chance", "Second Special Item Chance"],
+                 "skills": ["Fishing"]},
 }
 
 
@@ -468,8 +800,12 @@ def for_effect(effect):
     return [k for k, v in VISUALISERS.items() if effect in v["effects"]]
 
 
+GENERAL = ("doubling", "preservation")         # shared by many skills: shown after the skill's own
+
+
 def for_skill(skill):
-    return [k for k, v in VISUALISERS.items() if skill in v["skills"]]
+    keys = [k for k, v in VISUALISERS.items() if skill in v["skills"]]
+    return [k for k in keys if k not in GENERAL] + [k for k in keys if k in GENERAL]
 
 
 def show(keys, key, skill=None):
