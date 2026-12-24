@@ -171,12 +171,64 @@ st.caption("Click an item to see every way to get it. Groups are sorted by total
 # 2. Recommended
 # ---------------------------------------------------------------------
 st.header("2. Recommended")
+aim = st.segmented_control("Recommend for", ["XP", "GP"], default="XP", key="shop_aim",
+                           format_func={"XP": "📈 Faster XP", "GP": "💰 More GP (payback time)"}.get,
+                           label_visibility="collapsed") or "XP"
+
+
+def payback_text(h):
+    if h is None:
+        return "-"
+    return f"{h * 60:.0f} min" if h < 1 else (f"{h:.1f} h" if h < 48 else f"{h / 24:.1f} days")
+
+
+if aim == "GP":
+    # Payback = cost (GP + items at their sell price) / the GP/hr it adds to that skill's best method
+    # (planner/shop_plan.py adds the upgrade to your save and re-runs the rates)
+    st.caption("How fast each upgrade pays for itself: its cost (the GP, plus the items it takes at their sell "
+               "price) divided by the GP/hr it adds to that skill's best money method. Quickest first.")
+    paying = sorted([u for u in shown if u["payback_hrs"]], key=lambda u: u["payback_hrs"])
+    can = [u for u in paying if u["status"] != "locked"]
+    if can:
+        b = can[0]
+        with st.container(border=True):
+            st.markdown(f"**💰 Buy this next: {b['name']}** ({b['category']})  \n"
+                        f"+{b['gp_gain']:,.0f} GP/hr ({b['gp_before']:,.0f} → {b['gp_after']:,.0f} on your best "
+                        f"{b['category']} method) · pays itself back in **{payback_text(b['payback_hrs'])}**"
+                        + ("" if b["status"] == "buy" else f" · still short on: "
+                           + (", ".join(f"{q:,} {(gd.items.get(i) or {}).get('name', i)}" for i, q in b["short"])
+                              or "GP")))
+    if paying:
+        st.dataframe(pd.DataFrame([{
+            **pic(u), "Upgrade": u["name"], "Skill": u["category"], "Status": STATUS[u["status"]],
+            "GP/hr added": round(u["gp_gain"]), "Best method GP/hr": f"{u['gp_before']:,.0f} → {u['gp_after']:,.0f}",
+            "Costs": cost_text(u), "Cost in GP": round(u["cost_value"]), "Pays back in": payback_text(u["payback_hrs"]),
+            "Gives": u["gives"],
+        } for u in paying]), hide_index=True, width="stretch", height=min(38 * (len(paying) + 1) + 4, 460),
+            column_config={**IMG, "GP/hr added": st.column_config.NumberColumn(format="localized"),
+                           "Cost in GP": st.column_config.NumberColumn(
+                               format="localized", help="The GP plus the items at their sell price."),
+                           "Costs": st.column_config.TextColumn(width="medium"),
+                           "Gives": st.column_config.TextColumn(width="large")})
+    else:
+        st.info("None of the upgrades shown add GP to your best money methods.")
+    none_ = [u for u in shown if not u["payback_hrs"]]
+    with st.expander(f"💤 {len(none_)} upgrades don't add GP to your best methods"):
+        st.caption("They may help XP, other actions, combat or your bank, or be paid in tokens (no GP price).")
+        st.dataframe(pd.DataFrame([{"Upgrade": u["name"], "Skill": u["category"], "Status": STATUS[u["status"]],
+                                    "XP worth": pct(u["xp_pct"]), "Costs": cost_text(u)} for u in none_]),
+                     hide_index=True, width="stretch", height=300)
+    aim_gp = True
+else:
+    aim_gp = False
+
 buy_now = sorted([u for u in shown if u["status"] == "buy" and u["xp_pct"] and u["xp_pct"] > 0],
                  key=lambda u: -u["xp_pct"])
 best_next = sorted([u for u in shown if u["status"] == "almost" and u["value"]], key=lambda u: -u["value"])
 skip = [u for u in shown if u["xp_pct"] is not None and u["xp_pct"] < 0.01 and (u["effort_hrs"] or 0) > 10]
-t1, t2, t3 = st.tabs([f"✅ Buy now ({len(buy_now)})", f"⭐ Best value next ({len(best_next)})",
-                      f"💤 Skip for now ({len(skip)})"])
+if not aim_gp:
+    t1, t2, t3 = st.tabs([f"✅ Buy now ({len(buy_now)})", f"⭐ Best value next ({len(best_next)})",
+                          f"💤 Skip for now ({len(skip)})"])
 
 
 def mini(us, extra=None):
@@ -192,17 +244,18 @@ def mini(us, extra=None):
                        "Gives": st.column_config.TextColumn(width="large"), **IMG})
 
 
-with t1:
-    st.caption("Requirements met and you can afford it today, biggest XP gain first.")
-    mini(buy_now)
-with t2:
-    st.caption("Requirements met, only short on items or GP. Sorted by XP gain per hour of effort.")
-    mini(best_next, lambda u: {"Short on": ", ".join(f"{q:,} {(gd.items.get(i) or {}).get('name', i)}"
-                                                       for i, q in u["short"]) or "GP"})
-with t3:
-    st.caption("Under 1% better for your current best action, and over 10 hours of effort. Worth it later, "
-               "or for a different action.")
-    mini(skip)
+if not aim_gp:                     # the XP picks (the GP view is drawn above)
+    with t1:
+        st.caption("Requirements met and you can afford it today, biggest XP gain first.")
+        mini(buy_now)
+    with t2:
+        st.caption("Requirements met, only short on items or GP. Sorted by XP gain per hour of effort.")
+        mini(best_next, lambda u: {"Short on": ", ".join(f"{q:,} {(gd.items.get(i) or {}).get('name', i)}"
+                                                           for i, q in u["short"]) or "GP"})
+    with t3:
+        st.caption("Under 1% better for your current best action, and over 10 hours of effort. Worth it later, "
+                   "or for a different action.")
+        mini(skip)
 
 # ---------------------------------------------------------------------
 # 3. Every upgrade
@@ -222,6 +275,7 @@ full = sorted(shown, key=lambda u: (order[u["status"]], -(u["xp_pct"] or 0)))
 st.dataframe(pd.DataFrame([{
     **pic(u), "Upgrade": u["name"], "Skill": u["category"], "Section": u["sub"], "Status": STATUS[u["status"]],
     "Needs": u["needs"] or "-", "Worth": pct(u["xp_pct"]), "GP worth": pct(u["gp_pct"]),
+    "Pays back in": payback_text(u["payback_hrs"]),
     "Costs": cost_text(u), "Effort": hrs(u["effort_hrs"]), "Gives": u["gives"],
 } for u in full]), hide_index=True, width="stretch", height=520,
     column_config={"Costs": st.column_config.TextColumn(width="medium"),

@@ -27,7 +27,8 @@ def _best(rows, key):
 
 def upgrades(gd, profile, provides, costs, sources, rates, limited=None, farm_setup=None, rank_overrides=None):
     """[{id, name, skill, category, gives, gp, items [(item, qty)], status,
-    needs, xp_pct, gp_pct, effort_hrs, value, ...}] for every upgrade not bought."""
+    needs, xp_pct, gp_pct, effort_hrs, value, gp_gain, cost_value, payback_hrs, ...}]
+    for every upgrade not bought. payback_hrs = cost (GP + items at sell price) / GP/hr it adds."""
     gives_items = {p["purchase_id"] for p in provides}
     shop_q = {p: q for p, q in ((profile or {}).get("shop") or {}).items()}
     bank = (profile or {}).get("bank", {})
@@ -99,6 +100,7 @@ def upgrades(gd, profile, provides, costs, sources, rates, limited=None, farm_se
         # Worth: what it does to your best XP/hr and GP/hr in its skill
         skill = category if category in skills else None
         xp_pct = gp_pct = None
+        gp_before = gp_after = None
         if skill and profile:
             pv = copy.copy(profile)
             pv["shop"] = {**shop_q, pid: shop_q.get(pid, 0) + 1}
@@ -107,14 +109,24 @@ def upgrades(gd, profile, provides, costs, sources, rates, limited=None, farm_se
             nx, ng = _best(rows, "xp_hr"), _best(rows, "gp_hr")
             xp_pct = (nx - bx) / bx if bx else None
             gp_pct = (ng - bg) / bg if bg else None
+            gp_before, gp_after = bg, ng                       # best GP/hr in that skill, before and after
             if xp_pct is not None and abs(xp_pct) < 1e-6 and (gp_pct is None or abs(gp_pct) < 1e-6):
                 xp_pct = gp_pct = None                          # changes nothing we can measure
         gives = "; ".join(_bonus_text(b) for b in bonus_of.get(pid, [])) or _first_line(desc)
+
+        # Payback (for GP): what it costs in GP terms (the GP plus the items at their sell
+        # price, since selling them is what you give up), divided by the GP/hr it adds.
+        # Not for upgrades paid in tokens etc. (no GP price to pay back).
+        cost_value = gp + sum(q * ((gd.items.get(i) or {}).get("sell_gp") or 0) for i, q in items)
+        gp_gain = (gp_after - gp_before) if gp_before is not None and gp_after is not None else None
+        payback_hrs = (cost_value / gp_gain if gp_gain and gp_gain > 0.5 and not other_cur else None)
         value = (xp_pct / effort if effort > 0 else xp_pct * 1000) if xp_pct and not unknown else None
         out.append({"id": pid, "name": name, "category": category, "sub": info.get("Name", sub), "skill": skill,
                     "gives": gives, "gp": gp, "items": items, "short": short_items, "status": status,
                     "needs": ", ".join(needs), "next_tier": next_tier, "xp_pct": xp_pct, "gp_pct": gp_pct,
                     "effort_hrs": None if unknown else effort, "value": value,
+                    "gp_before": gp_before, "gp_after": gp_after, "gp_gain": gp_gain,
+                    "cost_value": cost_value, "payback_hrs": payback_hrs,
                     "other_currency": ", ".join(f"{c['qty']:,} {c['cost_id']}" for c in other_cur)})
     return out
 

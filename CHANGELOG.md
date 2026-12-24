@@ -14,6 +14,11 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-24
+### New: Upgrade payback times
+- The Shop upgrades page can now recommend for GP as well as XP: each upgrade is added to your save and your rates re-run, then its cost (GP plus items at their sell price) is divided by the GP/hr it adds
+- A "Buy this next" card for the quickest payback you can get, a table of every upgrade that adds GP, and a "Pays back in" column in the full list
+- Upgrades that don't change your best money method, or are paid in tokens, are folded away at the bottom
+
 ### New: Open or sell?
 - A new Containers view on the Database page: every chest, geode, nest, survey find, gift, Agility reward box and shop pack, with its average value opened against its sale price, and whether to open or sell it
 - Click one to see what's inside, with each item's chance, amount and how much of the value it makes up
