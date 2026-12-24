@@ -4,10 +4,14 @@ get wrong. Each one is filled in from your save, with sliders to try other
 values, and draws the chances as a tree (like the one players made for
 Priority Angler on Reddit) plus the sums behind them.
 
-So far:
+So far (VISUALISERS at the bottom lists them, with the effects and skills each explains):
   priority_angler - Fishing's priority fish + Junk Reroll Chance
-                    (the maths is planner/mechanics.fishing_chances, the same
-                    code the rates tables use, so the picture and the tables agree)
+  doubling        - Doubling Chance, as 100 actions
+  preservation    - Preservation Chance (and Food Preservation), as 100 actions
+  woodcutting     - tree health with Instant Cut, Weak Spot and Double Damage
+  hunting_traps   - trap attempts: first-try chance, bonus per miss, reattempts
+Each uses the same maths as the rates tables (planner/mechanics.py), so the
+pictures and the tables always agree.
 """
 import streamlit as st
 
@@ -150,3 +154,215 @@ def priority_angler(key="pa"):
             f"1 − (1 − {_pct(f)}) × (1 − {_pct(rr)}). Junk = {_pct(1 - f * w)} × {_pct(1 - s_norm)}. "
             "XP is the same for every catch, fish or junk, so this helps GP, not XP. Special items are rolled "
             "once per catch, separately.")
+
+
+# ---------------------------------------------------------------------
+# Shared: pick an action (on a skill page the skill is fixed)
+# ---------------------------------------------------------------------
+
+def _pick_action(key, skill=None, keep=lambda r: True, label="Action"):
+    """A skill picker (unless given) and an action picker over your rates rows.
+    Starts on your best-XP action you can do. Returns the rates row (or None)."""
+    rows = [r for r in rates() if r.get("cycle_ms") and keep(r)]
+    if skill is None:
+        skills = sorted({r["skill"] for r in rows})
+        if not skills:
+            return None
+        skill = st.selectbox("Skill", skills, key=f"{key}_skill")
+    mine = sorted([r for r in rows if r["skill"] == skill], key=lambda r: (not r["can_do"], -(r["xp_hr"] or 0)))
+    if not mine:
+        st.caption(f"No {skill} actions this applies to.")
+        return None
+    i = st.selectbox(label, range(len(mine)), key=f"{key}_{skill}_act",
+                     format_func=lambda j: mine[j]["name"] + ("" if mine[j]["can_do"] else " 🔒"))
+    return mine[i]
+
+
+def _grid(n_hit, colour, label_hit, label_miss, total=100):
+    """A 10 x 10 grid: n_hit squares coloured (spread out, not bunched), the rest grey."""
+    # Spread the coloured squares evenly through the grid
+    hit = {int(i * total / n_hit) for i in range(n_hit)} if n_hit else set()
+    cells = "".join(
+        f'<rect x="{(i % 10) * 26}" y="{(i // 10) * 26}" width="22" height="22" rx="4" '
+        f'fill="{colour if i in hit else "#3a3f47"}"/>' for i in range(total))
+    legend = (f'<text x="280" y="40" fill="{colour}" font-size="16" font-weight="600">■ {label_hit}: {n_hit}</text>'
+              f'<text x="280" y="68" fill="#9aa3ad" font-size="16">■ {label_miss}: {total - n_hit}</text>')
+    return f'<svg viewBox="0 0 560 262" width="100%" style="max-width:560px">{cells}{legend}</svg>'
+
+
+# ---------------------------------------------------------------------
+# Doubling Chance
+# ---------------------------------------------------------------------
+
+def doubling(key="dbl", skill=None):
+    st.markdown("**Doubling Chance** is rolled on every action that makes something. When it hits, you get "
+                "**twice** the product. It's applied after any extra Product Quantity, so it doubles that too.")
+    row = _pick_action(key, skill, keep=lambda r: any(o[1] == "primary" for o in r["outputs"]))
+    if not row:
+        return
+    d0 = float(row.get("chances", {}).get("DoublingChance", 0.0))
+    d = st.slider("Doubling Chance", 0.0, 1.0, round(min(d0, 1.0), 2), 0.01, key=f"{key}_{row['action_id']}_d",
+                  format="%.2f", help="Yours for this action is filled in from your save.")
+    n = round(d * 100)
+    st.markdown(_grid(n, GREEN, "doubled", "normal"), unsafe_allow_html=True)
+    per_hr = 3_600_000 / row["cycle_ms"]
+    main = next(o for o in row["outputs"] if o[1] == "primary")
+    base_each = main[3] / (1 + min(d0, 1.0))                 # this action's amount with no doubling
+    gd, _ = game_data()
+    nm = (gd.items.get(main[0]) or {}).get("name", main[0])
+    st.markdown(f"Out of 100 actions, about **{n} give double**. On average each action gives "
+                f"**{1 + d:.2f}×** the product: **{base_each * (1 + d) * per_hr:,.0f} {nm}/hr** instead of "
+                f"{base_each * per_hr:,.0f} with no doubling.")
+    st.caption("XP isn't doubled: you get the same XP per action, just more items. "
+               "The sum: items per action = amount × (1 + Doubling Chance).")
+
+
+# ---------------------------------------------------------------------
+# Preservation Chance (ingredients) and Food Preservation
+# ---------------------------------------------------------------------
+
+def preservation(key="pres", skill=None):
+    st.markdown("**Preservation Chance** is rolled every time an action would use up its ingredients. When it "
+                "hits, **nothing is used**, but you still get the product and XP. So a stack lasts longer.")
+    row = _pick_action(key, skill, keep=lambda r: bool(r["inputs"]))
+    if not row:
+        return
+    p0 = float(row.get("chances", {}).get("PreservationChance", 0.0))
+    p = st.slider("Preservation Chance", 0.0, 0.95, round(min(p0, 0.95), 2), 0.01,
+                  key=f"{key}_{row['action_id']}_p", format="%.2f")
+    n = round(p * 100)
+    st.markdown(_grid(n, GREEN, "nothing used", "ingredients used"), unsafe_allow_html=True)
+    gd, _ = game_data()
+    lines = []
+    for item, q in row["inputs"]:
+        base_q = q / (1 - min(p0, 0.95))                    # the amount per action with no preservation
+        nm = (gd.items.get(item) or {}).get("name", item)
+        lines.append(f"- **{nm}**: {base_q * (1 - p):.2f} used per action on average (instead of {base_q:g}), "
+                     f"so 1,000 of them last **{1000 / (base_q * (1 - p)):,.0f} actions** instead of "
+                     f"{1000 / base_q:,.0f}")
+    st.markdown(f"Out of 100 actions, about **{n} use nothing**.\n\n" + "\n".join(lines))
+    st.caption("The sum: ingredients used = amount × (1 − Preservation Chance), and a stack lasts "
+               "1 ÷ (1 − Preservation Chance) times as long. **Food Preservation Chance** works the same way for "
+               "the food you eat (Thieving, Agility, combat).")
+
+
+# ---------------------------------------------------------------------
+# Woodcutting: tree health, Instant Cut, Weak Spot, Double Damage
+# ---------------------------------------------------------------------
+
+def woodcutting(key="wc", skill="Woodcutting"):
+    st.markdown("**Woodcutting:** a tree has **health**, and each hit (one every chop) usually takes off 1. "
+                "Each hit can also roll these (Double Damage here is the Woodcutting one, not combat's):")
+    row = _pick_action(key, "Woodcutting", label="Tree")
+    if not row:
+        return
+    ex = row.get("extra") or {}
+    health = int(ex.get("tree_health", 10))
+    c1, c2, c3 = st.columns(3)
+    ic = c1.slider("Instant Cut", 0.0, 1.0, round(ex.get("instant_cut", 0.0), 2), 0.01, key=f"{key}_{row['action_id']}_i",
+                   help="Cuts straight through the tree, however much health is left.")
+    ws = c2.slider("Weak Spot", 0.0, 1.0, round(ex.get("weak_spot", 0.0), 2), 0.01, key=f"{key}_{row['action_id']}_w",
+                   help=f"Hits for 3 + 10% of its health ({3 + int(0.1 * health)}) instead of 1.")
+    dd = c3.slider("Double Damage", 0.0, 1.0, round(ex.get("double_damage", 0.0), 2), 0.01,
+                   key=f"{key}_{row['action_id']}_d", help="Doubles that hit's damage.")
+    big = 3 + int(0.1 * health)
+    parts = [_box(450, 10, 300, 50, "Each hit", colour=GREY)]
+    xs = [(110, "Instant Cut", ic, "tree falls", GREEN),
+          (330, "Weak Spot", (1 - ic) * ws, f"{big} damage" + (f" ({2 * big} if doubled)" if dd else ""), GREEN),
+          (560, "Double Damage", (1 - ic) * (1 - ws) * dd, "2 damage", GREEN),
+          (790, "Normal hit", (1 - ic) * (1 - ws) * (1 - dd), "1 damage", GREY)]
+    for x, title, pr, small, col in xs:
+        parts.append(_branch(450, 60, x, 150, _pct(pr), col if pr > 0 else GREY))
+        parts.append(_box(x, 150, 200, 110, title, _pct(pr), small, col if pr > 0 else GREY))
+    st.markdown(_svg(parts, 280), unsafe_allow_html=True)
+    hits = M.expected_tree_hits(health, ic, ws, dd)
+    secs = ex.get("hit_ms", row["cycle_ms"] / max(ex.get("hits_per_tree", 1), 1)) / 1000
+    st.markdown(f"**{row['name']}** has **{health} health**: **{health} hits** with none of these, "
+                f"**{hits:.1f} hits** on average with them. At {secs:g}s a hit that's **{hits * secs:.1f}s per log "
+                f"drop** instead of {health * secs:.1f}s, **{health / hits:.2f}×** as many logs and XP per hour.")
+    st.caption("Worked out exactly, hit by hit, the same way the game rolls them (the tables on this site use "
+               "this same sum). Instant Cut is rolled first, then Weak Spot, then Double Damage.")
+
+
+# ---------------------------------------------------------------------
+# Hunting traps: first-try chance, the bonus after each miss, reattempts
+# ---------------------------------------------------------------------
+
+def hunting_traps(key="trap", skill="Hunting"):
+    st.markdown("Every catch ends with **trap attempts**. Each miss makes the next attempt more likely (the "
+                "trap's **bonus per miss**), and then you either **try again straight away** (Reattempt "
+                "Chance) or have to **track the animal again** first, which takes longer. Each attempt uses up a "
+                "trap, unless Preservation Chance hits.")
+    row = _pick_action(key, "Hunting", label="Animal")
+    if not row:
+        return
+    ex = row.get("extra") or {}
+    c1, c2, c3 = st.columns(3)
+    first = c1.slider("Chance to trap (first try)", 0.01, 1.0, round(max(ex.get("trap_first", 0.5), 0.01), 2), 0.01,
+                      key=f"{key}_{row['action_id']}_f")
+    step = c2.slider("Bonus per miss", 0.0, 0.5, round(ex.get("trap_fail_step", 0.0), 2), 0.01,
+                     key=f"{key}_{row['action_id']}_s", help="From the trap you use. Trapless animals have none.")
+    re_ = c3.slider("Reattempt Chance", 0.0, 1.0, round(ex.get("trap_reattempt", 0.0), 2), 0.01,
+                    key=f"{key}_{row['action_id']}_r", help="After a miss: try again at once instead of tracking again.")
+    curve, (attempts, retracks) = M.trap_attempts(first, step, re_)
+    shown = curve[:10]
+    top = max(c[1] for c in shown) or 1
+    bars = []
+    for i, (k, p_at, p_by) in enumerate(shown):
+        h = 170 * p_at / top
+        x = 40 + i * 82
+        bars.append(f'<rect x="{x}" y="{200 - h}" width="60" height="{h}" rx="4" fill="{GREEN}"/>'
+                    f'<text x="{x + 30}" y="{192 - h}" text-anchor="middle" fill="#e8e8e8" font-size="14">{_pct(p_at)}</text>'
+                    f'<text x="{x + 30}" y="222" text-anchor="middle" fill="#cfcfcf" font-size="14">#{k}</text>'
+                    f'<text x="{x + 30}" y="242" text-anchor="middle" fill="#8a93a3" font-size="12">by: {p_by:.0%}</text>')
+    st.markdown(f'<svg viewBox="0 0 880 252" width="100%" style="max-width:880px">'
+                f'<text x="0" y="14" fill="#9aa3ad" font-size="14">Chance it\'s caught on attempt #...</text>'
+                f'{"".join(bars)}</svg>', unsafe_allow_html=True)
+    keep = ex.get("trap_preserve", 0.0)
+    traps = 0 if ex.get("trapless") else attempts * (1 - keep)
+    st.markdown(f"On average **{attempts:.2f} attempts** per catch, with **{retracks:.2f} re-tracks** (misses "
+                f"without a reattempt)." + (f" That uses **{traps:.2f} {ex.get('trap_name') or 'traps'}** per catch "
+                                           f"({keep:.0%} preservation)." if not ex.get("trapless") else
+                                           " Trapless: no traps used."))
+    st.caption("The 'by' line is the chance you've caught it by that attempt. The sum: attempt k hits with "
+               "(first-try chance + (k − 1) × bonus per miss). The Hunting tables use this same loop.")
+
+
+# ---------------------------------------------------------------------
+# The list of pictures: which effects and skills each one explains
+# ---------------------------------------------------------------------
+
+ARTISAN = ["Smithing", "Crafting", "Fletching", "Runecrafting", "Cooking", "Herblore", "Beastcrafting", "Firemaking"]
+VISUALISERS = {
+    "priority": {"title": "🎣 Priority Angler and Junk Reroll", "fn": lambda key, skill=None: priority_angler(key),
+                 "effects": ["Junk Reroll Chance", "Fish Chance"], "skills": ["Fishing"]},
+    "woodcutting": {"title": "🪓 Tree health, Instant Cut, Weak Spot, Double Damage", "fn": woodcutting,
+                    "effects": ["Instant Cut Chance", "Weak Spot Chance", "Double Damage Chance"],
+                    "skills": ["Woodcutting"]},
+    "traps": {"title": "🪤 Trap attempts", "fn": hunting_traps,
+              "effects": ["Trapping Success Chance", "Trap Success Chance", "Trapping Reattempt Chance"],
+              "skills": ["Hunting"]},
+    "doubling": {"title": "✖️ Doubling Chance", "fn": doubling, "effects": ["Doubling Chance"],
+                 "skills": ["Woodcutting", "Fishing", "Mining", "Hunting", "Thieving", "Farming"] + ARTISAN},
+    "preservation": {"title": "🛡️ Preservation Chance", "fn": preservation,
+                     "effects": ["Preservation Chance", "Food Preservation Chance"], "skills": ARTISAN + ["Hunting"]},
+}
+
+
+def for_effect(effect):
+    """Keys of the pictures that explain this effect."""
+    return [k for k, v in VISUALISERS.items() if effect in v["effects"]]
+
+
+def for_skill(skill):
+    return [k for k, v in VISUALISERS.items() if skill in v["skills"]]
+
+
+def show(keys, key, skill=None):
+    """One picture, or a picker when there are several (pills), drawn in place."""
+    if not keys:
+        return
+    pick = keys[0] if len(keys) == 1 else st.pills(
+        "Explain", keys, default=keys[0], key=f"{key}_which", format_func=lambda k: VISUALISERS[k]["title"],
+        label_visibility="collapsed") or keys[0]
+    VISUALISERS[pick]["fn"](f"{key}_{pick}", skill=skill) if skill else VISUALISERS[pick]["fn"](f"{key}_{pick}")

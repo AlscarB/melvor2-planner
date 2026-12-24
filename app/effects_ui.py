@@ -75,10 +75,11 @@ def render(open_item):
         return
 
     # Effects with a "How it works" picture (app/visualisers.py)
-    if pick in ("Junk Reroll Chance", "Fish Chance"):
-        with st.expander("🎣 How it works", expanded=True):
-            from visualisers import priority_angler
-            priority_angler(key="pa_fx")
+    import visualisers as viz
+    _hiw = viz.for_effect(pick)
+    if _hiw:
+        with st.expander("🔍 How it works", expanded=True):
+            viz.show(_hiw, key=f"hiw_fx_{pick}")
 
     found = ef.find(rows, pick)
     skills = sorted({r["skill"] for r in found if r["skill"]})

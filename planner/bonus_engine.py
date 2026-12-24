@@ -674,6 +674,10 @@ def farm_extras(gd, raw, setup):
     return out
 
 
+# Kept on each rates row (row["chances"]) for the "How it works" pictures
+CHANCE_STATS = ("DoublingChance", "PreservationChance", "FoodPreservationChance",
+                "FlatProductQuantity", "PercentProductQuantity")
+
 # FishingLocation.PriorityRequirements in the game data (the same for every zone)
 PRIORITY_RANK = {"Component": {"Entity": "MelvorBase:Fishing", "Component": "MasteryGuild"},
                  "Rank": "MelvorBase:SkilledAngler"}
@@ -760,6 +764,8 @@ def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limit
             "cycle_ms": mine["cycle_ms"], "xp_per_cycle": mine["xp"],
             "inputs": mine["inputs"], "outputs": mine["outputs"], "coins_per_cycle": mine["gp"],
             "extra": mine["extra"], "note": mine["note"],
+            # The chance bonuses on this action, for the "How it works" pictures
+            "chances": {k: round(float(mods[k]), 4) for k in CHANCE_STATS if mods[k]},
             "bonuses_used": used, "bonuses_skipped": skipped,
         })
         if a["skill_id"] == "Thieving":

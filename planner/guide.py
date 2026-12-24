@@ -43,7 +43,7 @@ def _parse(path):
     return {"slug": slug, "title": meta.get("title", slug.replace("_", " ").title()),
             "icon": meta.get("icon", "📖"),
             "keywords": [k.strip().lower() for k in (meta.get("keywords") or "").split(",") if k.strip()],
-            "pages": pages, "body": body.strip()}
+            "pages": pages, "special": meta.get("special", ""), "body": body.strip()}
 
 
 def topics():

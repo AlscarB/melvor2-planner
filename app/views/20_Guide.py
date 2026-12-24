@@ -55,6 +55,9 @@ with right:
     t = by_slug[pick]
     st.header(f"{t['icon']} {t['title']}")
     st.markdown(t["body"])
+    if t.get("special") == "visualisers":           # the "How it works" pictures (app/visualisers.py)
+        import visualisers as viz
+        viz.show(list(viz.VISUALISERS), key="hiw_guide")
     if t["pages"]:
         st.markdown("#### Use it in the planner")
         cols = st.columns(len(t["pages"]))

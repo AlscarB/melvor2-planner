@@ -167,10 +167,12 @@ def render(skill):
     level_to(skill, [r for r in all_rates if r["skill"] == skill], me)
     if skill == "Farming":
         farm_setup_box()
-    if skill == "Fishing":
-        with st.expander("🎣 How it works: Priority Angler and Junk Reroll"):
-            from visualisers import priority_angler
-            priority_angler(key="pa_fish")
+    # "How it works" pictures for this skill's mechanics (app/visualisers.py)
+    import visualisers as viz
+    _hiw = viz.for_skill(skill)
+    if _hiw:
+        with st.expander("🔍 How it works: " + ", ".join(viz.VISUALISERS[k]["title"].split(" ", 1)[1] for k in _hiw)):
+            viz.show(_hiw, key=f"hiw_{skill}", skill=skill)
     if skill == "Hunting":
         from hunt_ui import hunt_target_box
         hunt_target_box([r for r in all_rates if r["skill"] == skill])

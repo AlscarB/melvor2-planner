@@ -172,7 +172,11 @@ def woodcutting(r, m=NO_MODS, level=None):
         chance = clamp01((p["Chance"] + item_mod(m, "FlatOnCutItemChance", i)) * (1 + item_mod(m, "PercentOnCutItemChance", i)))
         outputs.append((i, "random_cut", chance, chance * (p["Quantity"] + item_mod(m, "FlatOnCutItemQuantity", i))))
     note = f"{hits:.1f} hits/tree" if abs(hits - health) > 0.05 else f"{health} hits/tree"
-    return blank(cycle_ms=tick * hits, xp=xp(r["BaseExperience"], m), outputs=outputs, note=note)
+    return blank(cycle_ms=tick * hits, xp=xp(r["BaseExperience"], m), outputs=outputs, note=note,
+                 # for the "How it works" picture (app/visualisers.py)
+                 extra={"tree_health": health, "hits_per_tree": round(hits, 2),
+                        "instant_cut": clamp01(m["InstantCutChance"]), "weak_spot": clamp01(m["WeakSpotChance"]),
+                        "double_damage": clamp01(m["DoubleDamageChance"]), "hit_ms": tick})
 
 
 def expected_mining_hits(p, minimum_progress=0.0):
@@ -718,6 +722,22 @@ def _stat_multiplier_floor(qty, journal_level, dbl_chance, species_chance):
     return total / steps / steps
 
 
+def trap_attempts(first, fail_step, reattempt, most=60):
+    """Chance of catching on attempt 1, 2, 3...: the same loop hunting() uses.
+    Each miss adds fail_step to the chance. Returns [(attempt, chance it hits on that
+    attempt, chance you've caught it by then)], plus (average attempts, average re-tracks)."""
+    out, still, attempts, retracks = [], 1.0, 0.0, 0.0
+    for k in range(most):
+        pk = clamp01(first + k * fail_step)
+        attempts += still
+        retracks += still * (1 - pk) * (1 - reattempt)
+        out.append((k + 1, still * pk, 1 - still * (1 - pk)))
+        still *= 1 - pk
+        if still < 1e-6:
+            break
+    return out, (attempts, retracks)
+
+
 def hunting(r, m=NO_MODS, level=None):
     """Entities/Hunting/HuntingActionStats.cs, ActiveHuntingAnimal.cs,
     HuntingActionComponent.cs, HuntingAnimalJournalEntry.cs
@@ -849,7 +869,12 @@ def hunting(r, m=NO_MODS, level=None):
     return blank(cycle_ms=cycle, xp=xp(r["BaseExperience"], mm) * size_score, inputs=inputs,
                  outputs=outputs, success_model="hunting", success_chance=first_try,
                  extra={"rare_species_chance": round(rare, 4), "journal_level": L,
-                        "trap_attempts_per_catch": round(attempts, 2)},
+                        "trap_attempts_per_catch": round(attempts, 2),
+                        # for the "How it works" picture (app/visualisers.py)
+                        "trap_first": first_try, "trap_fail_step": fail_step, "trap_reattempt": reattempt,
+                        "trap_preserve": 0.0 if trapless else clamp01(mm["PreservationChance"]),
+                        "trapless": trapless, "trap_name": (trap or {}).get("Name"),
+                        "trap_ms": trap_ms, "retrack_ms": retrack_ticks * track_ms},
                  note=note)
 
 
