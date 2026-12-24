@@ -674,6 +674,16 @@ def farm_extras(gd, raw, setup):
     return out
 
 
+# FishingLocation.PriorityRequirements in the game data (the same for every zone)
+PRIORITY_RANK = {"Component": {"Entity": "MelvorBase:Fishing", "Component": "MasteryGuild"},
+                 "Rank": "MelvorBase:SkilledAngler"}
+
+
+def _priority_unlocked(gd, profile, rank_overrides=None):
+    """True if you can set a priority fish (Fishing guild rank Skilled Angler or higher)."""
+    return bool(condition_met("MasteryGuildRank", PRIORITY_RANK, profile, gd, rank_overrides))
+
+
 def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limited=None, _laps=None,
                    farm_setup=None):
     """One row per action: base and YOUR rates, plus what changed them.
@@ -716,6 +726,12 @@ def personal_rates(gd, profile=None, rank_overrides=None, only_skill=None, limit
             unlock, missing, missing_short = "ok", [], []
         base = handler(a["raw"])
         mods, used, skipped = mods_for_action(a, active)
+        # Fishing: with the Skilled Angler rank you can set a priority fish (every zone
+        # asks for it). Assume you'd pick the most valuable fish in that zone.
+        if a["skill_id"] == "Fishing" and profile and _priority_unlocked(gd, profile, rank_overrides):
+            fish_ids = {strip(p_["Item"]) for p_ in a["raw"].get("RandomProducts") or []}
+            if len(fish_ids) >= 1:
+                mods["_PriorityItem"] = max(fish_ids, key=lambda i: (gd.items.get(i) or {}).get("sell_gp", 0))
         if a["source_type"] == "FarmingRecipe":
             for stat, v, label in farm_extras(gd, a["raw"], farm_setup):
                 mods[stat] += v

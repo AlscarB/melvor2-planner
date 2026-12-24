@@ -14,6 +14,13 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-24
+### Fixed: Fishing with Priority Angler and Junk Reroll
+- Fishing rates now roll catches the way the game does: with the Skilled Angler rank, anything that isn't your priority fish (junk included) gets a second attempt, and Junk Reroll Chance gives every normal attempt another chance at a fish. Before, both were ignored
+- If your save has Skilled Angler, the planner assumes you've set the most valuable fish in each spot as priority. GP per hour goes up; XP doesn't change (every catch gives the same XP)
+
+### New: "How it works" picture for Priority Angler
+- A chance tree for any fishing spot, filled in from your save, with sliders to try other numbers: on the Fishing page, on the Effects view for Junk Reroll Chance and Fish Chance, and in a new Guide topic
+
 ### New: Level unlocks
 - A new Level unlocks page (under Planners): pick a skill and see everything its levels unlock, like RuneScape's skill guides: gear, actions, prayers, spells, shop upgrades, toolbelt items, farming plots, combat areas and dungeons
 - Things that need more than one level (e.g. Ranged 50 and Strength 40) show under every skill they need, with the others listed

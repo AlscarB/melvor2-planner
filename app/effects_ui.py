@@ -74,6 +74,12 @@ def render(open_item):
                 st.rerun()
         return
 
+    # Effects with a "How it works" picture (app/visualisers.py)
+    if pick in ("Junk Reroll Chance", "Fish Chance"):
+        with st.expander("🎣 How it works", expanded=True):
+            from visualisers import priority_angler
+            priority_angler(key="pa_fx")
+
     found = ef.find(rows, pick)
     skills = sorted({r["skill"] for r in found if r["skill"]})
     skill = c2.selectbox("Skill", ["Any"] + skills, key=f"fx_skill_{pick}",

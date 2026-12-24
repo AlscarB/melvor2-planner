@@ -7,7 +7,7 @@ Every topic has its own link: /guide?topic=slayer (handy for Reddit replies).
 """
 import streamlit as st
 
-from common import setup_page, sidebar_status
+from common import setup_page, sidebar_status, open_skill
 from planner import guide as gd_
 
 setup_page("Guide", "📖")
@@ -60,7 +60,10 @@ with right:
         cols = st.columns(len(t["pages"]))
         for col, (label, target) in zip(cols, t["pages"]):
             if col.button(f"Open {label} →", key=f"go_{t['slug']}_{target}"):
-                st.switch_page(target)
+                if target.startswith("skill:"):          # skill pages are made in code (Home.py)
+                    open_skill(target.split(":", 1)[1])
+                else:
+                    st.switch_page(target)
     st.caption(f"Link to this topic: add `?topic={t['slug']}` to the Guide page address "
                f"(e.g. /guide?topic={t['slug']}). Spotted something wrong or out of date? "
                "Let me know on the Feedback page.")

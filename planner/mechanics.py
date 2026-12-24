@@ -217,28 +217,62 @@ def mining(r, m=NO_MODS, level=None):
 MINING_ESSENCES = ("RuneEssence", "PureEssence")
 
 
+def fishing_chances(f, junk_reroll, shares, priority=None):
+    """How likely each fish (and junk) is per catch action, the way the game rolls it.
+    FishingActionComponent.cs:
+      With a priority fish set (needs the Skilled Angler guild rank):
+        1. roll the fish chance; if it hits AND the fish rolled is the priority, you get it.
+        2. otherwise (junk, or a different fish) do one normal attempt straight away.
+      A normal attempt gives a fish if the fish chance hits OR the Junk Reroll
+      Chance hits; otherwise junk. Then which fish is a weighted roll.
+    f = fish chance, junk_reroll = Junk Reroll Chance, shares = {item: weight share}.
+    Returns ({item: chance}, junk chance)."""
+    s = 1 - (1 - f) * (1 - junk_reroll)             # a normal attempt gives some fish
+    if priority and priority in shares:
+        first = f * shares[priority]                  # step 1 gives the priority fish
+        rest = 1 - first                              # ...otherwise a normal attempt follows
+        fish = {i: rest * s * w for i, w in shares.items()}
+        fish[priority] += first
+        return fish, rest * (1 - s)
+    return {i: s * w for i, w in shares.items()}, 1 - s
+
+
 def fishing(r, m=NO_MODS, level=None):
-    """Entities/Fishing/FishingActionStats.cs
+    """Entities/Fishing/FishingActionStats.cs + FishingActionComponent.cs
     Catch time is random between min and max (each modified separately), so use the middle.
-    FishChance = clamp((base + flat) * (1 + increased)); the rest is junk. XP every catch."""
+    FishChance = clamp((base + flat) * (1 + increased)). Junk Reroll Chance and the
+    priority fish (m["_PriorityItem"], set by the bonus engine when you have the
+    Skilled Angler rank) work as in fishing_chances. XP every catch, fish or junk."""
     lo = math.floor((r["BaseMinInterval"] + m["FlatMinInterval"]) * (1 + m["PercentMinInterval"]))
     hi = math.floor((r["BaseMaxInterval"] + m["FlatMaxInterval"]) * (1 + m["PercentMaxInterval"]))
     hi = max(hi, lo)
     f = clamp01((r["FishChance"] + m["FlatFishChance"]) * (1 + m["IncreasedFishChance"]))
+    reroll = clamp01(m["JunkRerollChance"])
     dbl = doubling(m)
-    outputs = []
     total = sum(p["Weight"] for p in r["RandomProducts"]) or 1
+    shares = {}
     for p in r["RandomProducts"]:
-        share = p["Weight"] / total
+        shares[strip(p["Item"])] = shares.get(strip(p["Item"]), 0) + p["Weight"] / total
+    priority = m.get("_PriorityItem") if isinstance(m.get("_PriorityItem"), str) else None
+    fish, junk = fishing_chances(f, reroll, shares, priority)
+    outputs = []
+    for p in r["RandomProducts"]:
+        item = strip(p["Item"])
+        share_of_item = (p["Weight"] / total) / shares[item]       # same item listed twice: split it
+        chance = fish[item] * share_of_item
         avg_qty = (p["MinQuantity"] + p["MaxQuantity"]) / 2
-        outputs.append((strip(p["Item"]), "primary", f * share, f * share * avg_qty * dbl))
-    if r.get("JunkItem") and f < 1:
-        outputs.append((strip(r["JunkItem"]), "junk", 1 - f, 1 - f))
-    for s in r.get("SpecialProducts", []):
-        chance = clamp01(s["Chance"] + m["FlatSpecialProductChance"] + s["Chance"] * m["IncreasedSpecialProductChance"])
-        outputs.append((strip(s["Item"]), "special", chance, chance * (s["Quantity"] + int(m["FlatSpecialProductQuantity"]))))
+        outputs.append((item, "primary", chance, chance * avg_qty * dbl))
+    if r.get("JunkItem") and junk > 0:
+        outputs.append((strip(r["JunkItem"]), "junk", junk, junk * dbl))   # junk can double too
+    for sp in r.get("SpecialProducts", []):
+        chance = clamp01(sp["Chance"] + m["FlatSpecialProductChance"] + sp["Chance"] * m["IncreasedSpecialProductChance"])
+        outputs.append((strip(sp["Item"]), "special", chance, chance * (sp["Quantity"] + int(m["FlatSpecialProductQuantity"]))))
+    fish_total = sum(fish.values())
+    note = f"{lo/1000:g}-{hi/1000:g}s/catch, {fish_total:.1%} fish"
+    if priority or reroll:
+        note += f" (base {f:.0%}" + (", priority set" if priority else "") + (f", {reroll:.0%} junk reroll" if reroll else "") + ")"
     return blank(cycle_ms=(lo + hi) / 2, xp=xp(r["BaseExperience"], m), outputs=outputs,
-                 note=f"{lo/1000:g}-{hi/1000:g}s/catch, {f:.0%} fish")
+                 extra={"fish_chance": f, "junk_reroll": reroll, "priority": priority}, note=note)
 
 
 def astrology(c, m=NO_MODS, level=None):
