@@ -29,6 +29,11 @@ st.caption("Uses the game's own combat formulas (accuracy vs evasion, max hit, p
            "combat triangle, elements and darkness), including enemies' special attacks, damage over time "
            "and stuns. A few rarer effects (like curses) aren't counted: those enemies are marked †.")
 
+# "How it works" pictures for combat (app/visualisers.py)
+import visualisers as viz  # noqa: E402
+with st.expander("🔍 How it works: hit chance, damage, Auto Eat, ammo and runes"):
+    viz.show(viz.for_skill("Combat"), key="hiw_Combat", skill="Combat")
+
 
 @st.cache_resource(show_spinner=False)
 def combat_data():

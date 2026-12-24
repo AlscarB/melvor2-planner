@@ -604,11 +604,14 @@ def food_plan(cd, profile, taken_hr, mods=()):
         return None
     sit = Situation()
     pct, flat = total(mods, "PercentHealing", sit), total(mods, "FlatHealing", sit)
+    # Auto-eat heals the food's healing x Auto Eat Efficiency (base 100%), CombatFoodStats.cs
+    eff = max(0.01, 1.0 + total(mods, "FlatAutoEatEfficiency", sit))
     foods = cd.gd.combat.get("Food", {})
     bank = profile.get("bank", {})
 
     def plan(fid):
         heal = max(1, int(foods[fid]["Capabilities"]["MelvorBase:Food"]["BaseHealing"] * (1 + pct) + flat))
+        heal = max(1, int(heal * eff))
         return {"food": fid, "heal": heal, "have": bank.get(fid, 0)}
 
     # The food you have equipped for combat (from the save), if you still have some
@@ -797,6 +800,12 @@ def player_levels(profile):
         {k: (10 if k == "Hitpoints" else 1) for k in COMBAT_SKILLS}
 
 
+# Global stat groups -> the CombatFood stat they add to (Components/CombatFood/CombatFoodStats.cs)
+FOOD_GROUPS = {"GlobalFlatAutoEatThreshold": "FlatAutoEatThreshold",
+               "GlobalFlatAutoEatEfficiency": "FlatAutoEatEfficiency",
+               "GlobalFlatAutoEatLimit": "FlatAutoEatLimit"}
+
+
 def profile_mods(gd, profile, rank_overrides=None):
     """Your combat bonuses that aren't from gear (Astrology, pets, shop,
     guild ranks...), in this module's format, plus XP bonuses per skill."""
@@ -810,7 +819,12 @@ def profile_mods(gd, profile, rank_overrides=None):
         if b["condition_json"] and strip(b["condition_json"].get("Type") or "") not in COND_TYPES:
             continue                                   # a condition we can't check: leave it out
         # Character/Target change the fight; AmmoConsumption/MagicSpell change what you use up
-        if b["stats_type"] in ("Character", "Target", "AmmoConsumption", "MagicSpell"):
+        # Auto-eat bonuses come as Global groups with no stat name (Astrology, shop...)
+        if not b["stat_name"] and b["stat_group"] in FOOD_GROUPS:
+            mods.append({"stat": FOOD_GROUPS[b["stat_group"]], "type": "CombatFood", "value": b["value"] * mult,
+                         "ctx": {}, "source": label, "cond": b["condition_json"]})
+            continue
+        if b["stats_type"] in ("Character", "Target", "AmmoConsumption", "MagicSpell", "CombatFood"):
             ctx = {k: v for k, v in (b["ctx_json"] or {}).items() if isinstance(v, str)}
             mods.append({"stat": b["stat_name"], "type": b["stats_type"], "value": b["value"] * mult,
                          "ctx": ctx, "source": label, "cond": b["condition_json"]})

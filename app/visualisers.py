@@ -756,6 +756,257 @@ def fishing_specials(key="spc", skill="Fishing"):
 
 
 # ---------------------------------------------------------------------
+# Combat: your current gear against one enemy (shared by the combat pictures)
+# ---------------------------------------------------------------------
+
+def _my_fight(key):
+    """Pick an enemy and rate your saved gear against it, with the same maths as the
+    Combat page (planner/combat.py). Returns a dict, or None without a save."""
+    from planner import combat as cb
+    from common import combat_data
+    prof = profile()
+    if not prof:
+        st.info("Load your save on the Home page: these use your gear, levels and bonuses.")
+        return None
+    gd, _ = game_data()
+    cd = combat_data()
+    loadout = {s: v["item"] for s, v in (prof.get("equipment") or {}).items() if v.get("item") in cd.items}
+    if not loadout.get("Weapon"):
+        st.info("Your save has no weapon equipped.")
+        return None
+    ids = sorted((e for e in cd.enemies if cd.enemy_areas.get(e)), key=lambda e: cb.display(cd.enemies[e]) or e)
+    now = ((prof.get("activity") or {}).get("enemy"))
+    start = ids.index(now) if now in ids else 0
+    eid = st.selectbox("Enemy", ids, index=start, key=f"{key}_enemy",
+                       format_func=lambda e: cb.display(cd.enemies[e]) or e,
+                       help="Starts on the one you were fighting in your save.")
+    ck = id(prof)
+    if st.session_state.get("_viz_mods_key") != ck:
+        st.session_state["_viz_mods"] = cb.profile_mods(gd, prof)
+        st.session_state["_viz_mods_key"] = ck
+    mods, xp_mods = st.session_state["_viz_mods"]
+    levels = cb.player_levels(prof)
+    stance = cd.weapon_stances(loadout["Weapon"])[0]
+    spells = cb.spells_for(cd, loadout["Weapon"], prof) if cb.strip(cd.stances[stance]["CombatStyle"]) == "Magic" else []
+    spell = spells[0] if spells else None
+    _, _, out = cb.evaluate(cd, levels, loadout, stance, spell, (), mods, xp_mods, [eid], gd)
+    r = out[0]
+    dark = max((cd.areas[a].get("Darkness") or 0) for a in cd.enemy_areas.get(eid, [])) if cd.enemy_areas.get(eid) else 0
+    pl, _ = cb.build_player(cd, levels, loadout, stance, spell, (), mods, dark)
+    en, _ = cb.build_enemy(cd, eid)
+    return {"r": r, "pl": pl, "en": en, "eid": eid, "name": cb.display(cd.enemies[eid]) or eid, "cd": cd,
+            "loadout": loadout, "spell": spell, "stance": stance, "mods": r["_mods"], "cb": cb, "prof": prof}
+
+
+def hit_chance(key="hit", skill=None):
+    st.markdown("**Hit chance** compares your **accuracy** with the enemy's **evasion** (both from levels and "
+                "gear). When your accuracy is higher you hit most of the time; when it's lower you miss most of "
+                "the time. It's never quite 0% or 100%.")
+    f = _my_fight(key)
+    if not f:
+        return
+    r = f["r"]
+    c1, c2 = st.columns(2)
+    acc = c1.number_input("Your accuracy", 1, 10_000_000, int(r["accuracy"]), step=100, key=f"{key}_{f['eid']}_a")
+    eva = c2.number_input(f"{f['name']}'s evasion", 1, 10_000_000, int(r["enemy_evasion"]), step=100,
+                          key=f"{key}_{f['eid']}_e")
+    h = f["cb"].hit_chance(acc, eva)
+    top = max(acc, eva)
+    bars = (f'<text x="0" y="22" fill="#cfcfcf" font-size="16">Your accuracy</text>'
+            f'<rect x="170" y="6" width="{600 * acc / top}" height="24" rx="5" fill="{GREEN}"/>'
+            f'<text x="{180 + 600 * acc / top}" y="24" fill="#e8e8e8" font-size="15">{acc:,}</text>'
+            f'<text x="0" y="62" fill="#cfcfcf" font-size="16">Enemy evasion</text>'
+            f'<rect x="170" y="46" width="{600 * eva / top}" height="24" rx="5" fill="{RED}"/>'
+            f'<text x="{180 + 600 * eva / top}" y="64" fill="#e8e8e8" font-size="15">{eva:,}</text>')
+    parts = [f'<g transform="translate(40,0)">{bars}</g>', _box(450, 100, 300, 50, "Each attack", colour=GREY),
+             _branch(450, 150, 240, 240, _pct(h), GREEN), _branch(450, 150, 660, 240, _pct(1 - h), RED),
+             _box(240, 240, 300, 100, "Hit", _pct(h), "damage rolled", GREEN),
+             _box(660, 240, 300, 100, "Miss", _pct(1 - h), "nothing (ammo/runes still used)", RED)]
+    pic = _svg(parts, 360)
+    st.markdown(pic, unsafe_allow_html=True)
+    attacks = r["attacks_hr"] / r["kills_hr"] if r["kills_hr"] else 0
+    summary = (f"Against {f['name']}: {_pct(h)} of your attacks land. With your current setup that's about "
+               f"{attacks:.1f} attacks per kill ({attacks * h:.1f} of them hit).")
+    st.markdown(summary)
+    formula = ("If accuracy ≥ evasion: hit = 1 − evasion ÷ (2 × accuracy). If lower: hit = accuracy ÷ (2 × evasion). "
+               "So doubling your accuracy over their evasion takes you from 50% to 75%, not 100%. "
+               "Darkness takes 5% off both for every point above your light.")
+    st.caption(formula)
+    save_button(key, f"Hit chance against {f['name']}", pic, [summary, "", formula], f"hit-chance-{_slug(f['name'])}.png")
+
+
+def damage(key="dmg", skill=None):
+    st.markdown("**Damage** for each hit that lands: roll between your **min and max hit**, maybe **crit**, then "
+                "the enemy's **resistance** takes off a share and its **armour** takes off a flat amount "
+                "(until a hit breaks it).")
+    f = _my_fight(key)
+    if not f:
+        return
+    r, pl, en, cb = f["r"], f["pl"], f["en"], f["cb"]
+    c1, c2, c3 = st.columns(3)
+    mx = c1.number_input("Max hit", 1, 1_000_000, int(r["max_hit"]), key=f"{key}_{f['eid']}_mx")
+    res = c2.slider("Their resistance", 0.0, 0.7, round(float(r["resistance"]), 2), 0.01, key=f"{key}_{f['eid']}_r",
+                    help="From their protection against your power, capped at 70%.")
+    crit = c3.slider("Crit chance", 0.0, 1.0, round(float(pl.crit_chance), 2), 0.01, key=f"{key}_{f['eid']}_c",
+                     help=f"Crits do ×{pl.crit_mult:g} damage.")
+    mn = cb.min_hit(pl, mx)
+    mult = (1 + cb.total(pl.mods, "PercentDamageDealt", cb.Situation(style=pl.style, stance=pl.stance,
+                                                                      element=pl.element))) * (1 - res)
+    arm = en.armour or 0
+    breaks = arm and cb.avg_damage(mn, mx, mult) >= arm
+    avg = cb.avg_damage(mn, mx, mult, 0 if breaks else arm, crit, pl.crit_mult)
+    steps = [("Roll", f"{mn}–{mx}", "evenly"), ("Crit", _pct(crit), f"×{pl.crit_mult:g}"),
+             ("Resistance", f"−{_pct(res)}", "a share off"), ("Armour", f"−{arm:g}" if arm else "none",
+                                                             "broken" if breaks else "flat off"),
+             ("Average hit", f"{avg:,.1f}", "per landed hit")]
+    parts = []
+    for i, (t, big, small) in enumerate(steps):
+        x = 90 + i * 180
+        parts.append(_box(x, 20, 160, 110, t, big, small, GREEN if i == len(steps) - 1 else GREY))
+        if i < len(steps) - 1:
+            parts.append(f'<path d="M{x + 80},75 H{x + 100}" stroke="{GREY}" stroke-width="3"/>')
+    pic = _svg(parts, 150)
+    st.markdown(pic, unsafe_allow_html=True)
+    hp = en.max_hp
+    summary = (f"Against {f['name']} ({hp:,} HP): {avg:,.1f} damage per landed hit on average, so about "
+               f"{hp / avg:.1f} hits to kill.")
+    st.markdown(summary)
+    note = ("Resistance = their protection ÷ (your power + their protection), at most 70%, then the combat triangle. "
+            "Armour comes off each hit until one hit beats it, then it's gone for the fight. "
+            "Every hit does at least 1.")
+    st.caption(note)
+    save_button(key, f"Damage against {f['name']}", pic, [summary, "", note], f"damage-{_slug(f['name'])}.png")
+
+
+def auto_eat(key="eat", skill=None):
+    st.markdown("**Auto Eat**: when a hit leaves you at or below your **threshold** (25% of max HP to start, "
+                "more with Auto Eat Threshold), you eat as many of your food as fit to fill you back up. "
+                "**Auto Eat Efficiency** scales how much each one heals.")
+    f = _my_fight(key)
+    if not f:
+        return
+    r, pl, cb = f["r"], f["pl"], f["cb"]
+    sit = cb.Situation()
+    thr0 = min(1.0, max(0.0, 0.25 + cb.total(pl.mods, "FlatAutoEatThreshold", sit)))
+    eff0 = max(0.01, 1.0 + cb.total(pl.mods, "FlatAutoEatEfficiency", sit))
+    c1, c2 = st.columns(2)
+    thr = c1.slider("Auto Eat Threshold", 0.0, 1.0, round(thr0, 2), 0.01, key=f"{key}_{f['eid']}_t")
+    eff = c2.slider("Auto Eat Efficiency", 0.1, 2.0, round(eff0, 2), 0.05, key=f"{key}_{f['eid']}_e")
+    hp = pl.max_hp
+    eat_at = round(thr * hp)
+    big = r["enemy_max_hit"]
+    safe = big < eat_at
+    w = 760
+    bar = (f'<rect x="60" y="40" width="{w}" height="34" rx="6" fill="#3a3f47"/>'
+           f'<rect x="60" y="40" width="{w * thr}" height="34" rx="6" fill="{RED}" opacity="0.55"/>'
+           f'<path d="M{60 + w * thr},30 V84" stroke="#f2c14e" stroke-width="3"/>'
+           f'<text x="{60 + w * thr}" y="22" text-anchor="middle" fill="#f2c14e" font-size="15">eat at {eat_at:,} HP</text>'
+           f'<text x="60" y="104" fill="#cfcfcf" font-size="14">0</text>'
+           f'<text x="{60 + w}" y="104" text-anchor="end" fill="#cfcfcf" font-size="14">{hp:,.0f} HP</text>'
+           f'<rect x="{60 + w * thr}" y="118" width="{min(w, w * big / hp)}" height="16" rx="4" '
+           f'fill="{GREEN if safe else RED}"/>'
+           f'<text x="60" y="131" fill="#cfcfcf" font-size="14">its biggest hit</text>'
+           f'<text x="{min(60 + w * thr + w * big / hp + 8, w)}" y="131" fill="#e8e8e8" font-size="14">{big:,.0f}</text>')
+    pic = _svg([bar], 150)
+    st.markdown(pic, unsafe_allow_html=True)
+    plan = cb.food_plan(f["cd"], f["prof"], r["taken_hr"], f["mods"])
+    gd, _ = game_data()
+    if plan and eff0:
+        heal = max(1, int(plan["heal"] / eff0 * eff))
+        per_hr = r["taken_hr"] / heal
+        food_txt = (f" Your {(gd.items.get(plan['food']) or {}).get('name', plan['food'])} heals {heal:,} each, so you "
+                    f"eat about {per_hr:,.0f} an hour here ({r['taken_hr']:,.0f} damage an hour).")
+    else:
+        food_txt = ""
+    summary = (f"You eat when you're at {eat_at:,} HP or less. {f['name']}'s biggest hit is {big:,.0f}: "
+               + ("it can't take you from above your eating point to 0 in one hit, so auto-eat keeps you safe."
+                  if safe else "that's MORE than your eating point, so a big hit just above it can kill you before "
+                  "you eat. Raise the threshold or your max HP, or fight something easier.") + food_txt)
+    st.markdown(summary)
+    note = ("Safe when the enemy's biggest hit is less than your HP at the threshold. Food per hour = damage taken "
+            "per hour ÷ healing per food (Food Preservation Chance can keep the food).")
+    st.caption(note)
+    save_button(key, f"Auto Eat against {f['name']}", pic, [summary, "", note], f"auto-eat-{_slug(f['name'])}.png")
+
+
+def ammo_runes(key="ammo", skill=None):
+    st.markdown("**Ammo and Rune Preservation**: every attack uses **1 ammo** (ranged, misses too) or the "
+                "spell's **runes** (magic). A preservation roll can save it: for magic **one roll saves the "
+                "whole cast**.")
+    f = _my_fight(key)
+    if not f:
+        return
+    r, cb = f["r"], f["cb"]
+    rows = cb.supplies(f["cd"], f["prof"], f["loadout"], f["spell"], f["mods"], r["attacks_hr"])
+    if not rows:
+        # melee: still show what your preservation bonuses would do with a bow or staff
+        st.caption("Your weapon is melee, so nothing is used up. This shows what your Ammo Preservation "
+                   "would do with a ranged weapon.")
+        save0 = min(1.0, max(0.0, cb._supply_total(f["mods"], "AmmoPreservationChance")))
+    else:
+        save0 = rows[0]["save"]
+    sv = st.slider("Preservation Chance", 0.0, 1.0, round(save0, 2), 0.01, key=f"{key}_{f['eid']}_s")
+    n = round(sv * 100)
+    grid_svg = _grid(n, GREEN, "saved", "used")
+    st.markdown(grid_svg, unsafe_allow_html=True)
+    gd, _ = game_data()
+    lines = []
+    for x in rows:
+        per_hr = r["attacks_hr"] * x["per_attack"] * (1 - sv)
+        nm = (gd.items.get(x["item"]) or {}).get("name", x["item"]) if x["item"] else "ammo"
+        lasts = f", your {x['have']:,} last {x['have'] / per_hr:,.1f} h" if per_hr and x["have"] else ""
+        lines.append(f"{nm}: {per_hr:,.0f} an hour ({x['per_attack']:g} per attack){lasts}")
+    summary = f"Out of 100 attacks, about {n} use nothing." + (
+        f" At {r['attacks_hr']:,.0f} attacks an hour against {f['name']}:" if lines else "")
+    st.markdown(summary + "\n\n" + "\n".join(f"- {ln}" for ln in lines))
+    note = "Used per hour = attacks per hour × amount per attack × (1 − Preservation Chance)."
+    st.caption(note)
+    save_button(key, f"Ammo and runes against {f['name']}", grid_svg, [summary] + lines + ["", note],
+                f"ammo-runes-{_slug(f['name'])}.png")
+
+
+def pets(key="pet", skill=None):
+    st.markdown("**Pets**: every time you gain XP in a skill, there's a chance to get its pet, **in proportion to "
+                "the XP**: XP gained ÷ 13,034,431 (the XP for level 99). Master pets are 8× rarer. The roll has "
+                "no memory, so you're never \"due\" one.")
+    from planner import pets as pt
+    gd, _ = game_data()
+    prof = profile()
+    rows = pt.pet_rows(gd, prof, {})
+    if not rows:
+        return
+    rows.sort(key=lambda x: (x["found"] is True, x["skill"], x["master"]))
+    i = st.selectbox("Pet", range(len(rows)), key=f"{key}_pet",
+                     format_func=lambda j: f"{rows[j]['name']} ({rows[j]['skill']}"
+                     + (", master" if rows[j]["master"] else "") + (", found ✓" if rows[j]["found"] else "") + ")")
+    p = rows[i]
+    scale = p["scale"]
+    xp = st.number_input(f"{p['skill']} XP so far", 0, 2_000_000_000, int(p["xp"]), step=100_000, key=f"{key}_{p['id']}_xp")
+    w, top = 760, scale * 3
+    pts = " ".join(f"{60 + w * k / 60},{190 - 160 * pt.odds(top * k / 60, scale)}" for k in range(61))
+    you = min(xp, top)
+    yx, yy = 60 + w * you / top, 190 - 160 * pt.odds(you, scale)
+    marks = "".join(f'<path d="M60,{190 - 160 * q} H{60 + w}" stroke="#3a3f47" stroke-dasharray="4 5"/>'
+                    f'<text x="52" y="{195 - 160 * q}" text-anchor="end" fill="#8a93a3" font-size="13">{q:.0%}</text>'
+                    for q in (0.5, 0.9))
+    pic = _svg([marks, f'<polyline points="{pts}" fill="none" stroke="{GREEN}" stroke-width="3"/>',
+                f'<circle cx="{yx}" cy="{yy}" r="8" fill="#f2c14e"/>',
+                f'<text x="{yx + 12}" y="{yy - 10}" fill="#f2c14e" font-size="15">you: {pt.odds(xp, scale):.0%}</text>',
+                f'<text x="60" y="220" fill="#8a93a3" font-size="13">0 XP</text>',
+                f'<text x="{60 + w}" y="220" text-anchor="end" fill="#8a93a3" font-size="13">{top:,.0f} XP</text>'], 230)
+    st.markdown(pic, unsafe_allow_html=True)
+    need50, need90 = pt.xp_for_chance(0.5, scale), pt.xp_for_chance(0.9, scale)
+    summary = (f"After {xp:,} {p['skill']} XP, {pt.odds(xp, scale):.0%} of players would have {p['name']}. "
+               + ("You've got it." if p["found"] else
+                  f"From here, another {need50:,.0f} XP gives a 50% chance and {need90:,.0f} XP gives 90%, the same "
+                  "however much you already have."))
+    st.markdown(summary)
+    note = f"The sum: chance by now = 1 − e^(−XP ÷ {scale:,})."
+    st.caption(note)
+    save_button(key, f"Pet: {p['name']}", pic, [summary, "", note], f"pet-{_slug(p['name'])}.png")
+
+
+# ---------------------------------------------------------------------
 # The list of pictures: which effects and skills each one explains
 # ---------------------------------------------------------------------
 
@@ -789,6 +1040,16 @@ VISUALISERS = {
     "tracking": {"title": "🐾 Surveys and tracking steps", "fn": hunting_tracking,
                  "effects": ["Skip Tracking Step Chance", "Tracking Interval"],
                  "skills": ["Hunting"]},
+    "hit": {"title": "🎯 Hit chance", "fn": hit_chance, "effects": ["Accuracy Rating", "Evasion Rating", "Hit Chance"],
+            "skills": ["Combat"]},
+    "damage": {"title": "💥 Damage per hit", "fn": damage,
+               "effects": ["Max Hit", "Min Hit", "Min Hit Based On Max Hit", "Critical Hit Chance",
+                           "Critical Hit Multiplier", "Magic Damage Bonus"], "skills": ["Combat"]},
+    "autoeat": {"title": "🍖 Auto Eat", "fn": auto_eat,
+                "effects": ["Auto Eat Threshold", "Auto Eat Efficiency", "Healing"], "skills": ["Combat"]},
+    "ammo": {"title": "🏹 Ammo and Rune Preservation", "fn": ammo_runes,
+             "effects": ["Ammo Preservation Chance", "Rune Preservation Chance"], "skills": ["Combat"]},
+    "pets": {"title": "🐾 Pet chance", "fn": pets, "effects": [], "skills": ["Pets"]},
     "specials": {"title": "🎁 Special items", "fn": fishing_specials,
                  "effects": ["Increased Special Product Chance", "Second Special Item Chance"],
                  "skills": ["Fishing"]},

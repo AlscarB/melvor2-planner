@@ -103,6 +103,11 @@ st.caption("Sorted by the quickest chance first. **Chance by now** assumes every
            "toward the roll. Combat skills use your best Safe or Needs food enemy with your current gear. "
            + (combat_note or ""))
 
+# "How it works" pictures for combat (app/visualisers.py)
+import visualisers as viz  # noqa: E402
+with st.expander("🔍 How it works: pet chance"):
+    viz.show(viz.for_skill("Pets"), key="hiw_Pets", skill="Pets")
+
 if master:
     with st.expander(f"Master pets ({len(master)}): 8× rarer, no bonus yet"):
         st.caption("The game data has a Master pet for each gathering and artisan skill. They roll the same way, "

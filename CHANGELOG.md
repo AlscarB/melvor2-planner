@@ -14,6 +14,17 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-24
+### New: Combat and pet "How it works" pictures
+- **Hit chance**: your accuracy against the enemy's evasion, as a hit/miss split, with attacks per kill
+- **Damage per hit**: min to max hit, crits, resistance and armour, ending in your average hit and hits to kill
+- **Auto Eat**: where you eat on your HP bar against the enemy's biggest hit, so you can see if one hit can kill you before you eat, plus food per hour
+- **Ammo and Rune Preservation**: 100 attacks, and how long your stack lasts
+- **Pet chance**: your odds by now on a curve, and the XP for a 50% or 90% chance
+- Each uses your saved gear and bonuses against an enemy you pick (starts on the one you're fighting). On the Combat and Pets pages under "How it works", and in Find by effect
+
+### Fixed: Auto Eat bonuses
+- Auto Eat Threshold and Efficiency from Astrology and the like weren't counted. Efficiency now changes how much each food heals, so food per hour on the Combat page is lower for anyone with it
+
 ### Fixed: Fishing special items
 - Special items (caskets, bait boxes, coral...) now work like the game: they're tried rarest first and only the first that hits counts, Second Special Item Chance gives another roll after a hit, and Doubling Chance doubles them. Before, each was counted on its own, the second roll was missed and they were never doubled
 
