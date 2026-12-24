@@ -14,6 +14,12 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-24
+### New: Level unlocks
+- A new Level unlocks page (under Planners): pick a skill and see everything its levels unlock, like RuneScape's skill guides: gear, actions, prayers, spells, shop upgrades, toolbelt items, farming plots, combat areas and dungeons
+- Things that need more than one level (e.g. Ranged 50 and Strength 40) show under every skill they need, with the others listed
+- With your save: what you've unlocked, what's coming up in your next 3 unlock levels, and how long until then at your best XP/hr
+- Every skill page and the Combat page have a "What levelling unlocks" link, and each skill's list has its own link (e.g. /unlocks?skill=Defence)
+
 ### New: Upgrade payback times
 - The Shop upgrades page can now recommend for GP as well as XP: each upgrade is added to your save and your rates re-run, then its cost (GP plus items at their sell price) is divided by the GP/hr it adds
 - A "Buy this next" card for the quickest payback you can get, a table of every upgrade that adds GP, and a "Pays back in" column in the full list

@@ -713,6 +713,13 @@ def item_sources():
     return st.session_state["_src"]
 
 
+def unlock_link(skill, key=None):
+    """A small button that opens the Level unlocks page at one skill."""
+    if st.button(f"🔓 What levelling {skill} unlocks →", key=key or f"ul_link_{skill}", type="tertiary"):
+        st.session_state.update(unlock_skill=skill, _ul_qp=skill)
+        st.switch_page("views/22_Unlocks.py")
+
+
 def guide_link(topic, label="How this works", key=None):
     """A small button that opens the Guide at one topic (see guide/ folder)."""
     if st.button(f"📖 {label} →", key=key or f"guide_{topic}", type="tertiary"):

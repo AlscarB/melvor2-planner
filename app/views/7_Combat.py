@@ -10,7 +10,7 @@ All maths is in planner/combat.py (copied from the game's code).
 import pandas as pd
 import streamlit as st
 
-from common import page_title, guide_link, item_sources
+from common import page_title, guide_link, item_sources, unlock_link
 from common import (setup_page, sidebar_status, game_data, profile, rank_overrides, icon, item_name, gp,
                     need_save_note, COMBAT_STYLE)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
@@ -22,6 +22,8 @@ from planner.progress import task_text
 setup_page("Combat", "⚔️")
 gd, _ = game_data()
 page_title("Combat", art="Icons/Combat")
+# The combat skill picked in the skill list (or Attack), for the unlocks link
+unlock_link(st.session_state.get("combat_train") or "Defence", key="ul_link_combat")
 need_save_note()
 st.caption("Uses the game's own combat formulas (accuracy vs evasion, max hit, protection vs power, the "
            "combat triangle, elements and darkness), including enemies' special attacks, damage over time "

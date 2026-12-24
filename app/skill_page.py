@@ -20,7 +20,7 @@ import pandas as pd
 import streamlit as st
 
 from common import (setup_page, sidebar_status, game_data, rates, profile, icon, need_save_note,
-                    farm_setup_box, SKILL_EMOJI, art_on)
+                    farm_setup_box, SKILL_EMOJI, art_on, unlock_link)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
 from planner.bonus_engine import technique_targets
 from planner.save_reader import _XP_TABLE      # _XP_TABLE[n] = total XP needed for level n+1
@@ -100,6 +100,7 @@ def header(skill, skill_rows):
                     f'height="48">{skill}</h1>', unsafe_allow_html=True)
     else:
         st.title(f"{SKILL_EMOJI.get(skill, '')} {skill}")
+    unlock_link(skill)
     need_save_note()
     me = (prof or {}).get("skills", {}).get(skill)
     best = max((r for r in skill_rows if r["unlock"] in ("ok", "equip") and not limited(r)),

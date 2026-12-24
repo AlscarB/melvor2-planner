@@ -41,6 +41,7 @@ PAGES = [
     ("Changelog", "views/15_Changelog.py", "📜", "updates what's new"),
     ("Patch notes", "views/10_Patch_notes.py", "📝", "game version"),
     ("About", "views/11_About.py", "ℹ️", ""),
+    ("Level unlocks", "views/22_Unlocks.py", "🔓", "unlocks level what can I wear armour gear unlock"),
     ("Feedback", "views/12_Feedback.py", "💬", "bug report suggest"),
 ]
 
