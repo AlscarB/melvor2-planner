@@ -45,9 +45,9 @@ PAGES = [
 ]
 
 # Order when names clash: skills and pages first, then the rest
-KIND_ORDER = ["skill", "page", "item", "enemy", "action", "quest", "pet", "shop", "guide"]
+KIND_ORDER = ["skill", "page", "item", "enemy", "action", "quest", "pet", "shop", "effect", "guide"]
 KIND_LABEL = {"skill": "Skill", "page": "Page", "item": "Item", "enemy": "Enemy", "action": "Action",
-              "quest": "Quest", "pet": "Pet", "shop": "Shop", "guide": "Guide"}
+              "quest": "Quest", "pet": "Pet", "shop": "Shop", "effect": "Effect", "guide": "Guide"}
 
 
 @st.cache_resource(show_spinner=False)
@@ -88,6 +88,11 @@ def _index(version):
     for sid, raw in (gd.combat.get("ShopSub") or {}).items():
         if raw.get("Name"):
             add("shop", sid, raw["Name"], "🛒", raw.get("CategoryName", ""))
+    # Effects ("Rune Preservation Chance"): open the Database's Effects view with every source
+    from planner import effects as ef
+    from common import combat_data
+    for name, n in ef.effect_list(ef.build_index(gd, combat_data(), {})):
+        add("effect", name, name, "✨", f"{n:,} sources")
     for t in guide_.topics():
         # all the keywords go in the label, so "reroll" finds Slayer
         add("guide", t["slug"], t["title"], t["icon"], ", ".join(t["keywords"]))
@@ -141,6 +146,9 @@ def open_result(option):
         st.switch_page("views/16_Pets.py")
     elif kind == "shop":
         st.switch_page("views/18_Shop_upgrades.py")
+    elif kind == "effect":                     # every source of an effect (app/effects_ui.py)
+        st.session_state.update(_effect_next=key, _db_kind_next="Effects", _db_qp=("e", key))
+        st.switch_page("views/21_Database.py")
     elif kind == "guide":
         st.session_state["guide_pick"] = key
         st.switch_page("views/20_Guide.py")

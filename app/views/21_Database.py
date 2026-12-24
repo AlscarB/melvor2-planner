@@ -56,6 +56,8 @@ if qp.get("monster") in cd.enemies and st.session_state.get("_db_qp") != ("m", q
     st.session_state.update(db_monster=qp["monster"], db_kind="Monsters", _db_qp=("m", qp["monster"]))
 if qp.get("item") in gd.items and st.session_state.get("_db_qp") != ("i", qp["item"]):
     st.session_state.update(db_item=qp["item"], db_kind="Items", _db_qp=("i", qp["item"]))
+if qp.get("effect") and st.session_state.get("_db_qp") != ("e", qp["effect"]):
+    st.session_state.update(_effect_next=qp["effect"], db_kind="Effects", _db_qp=("e", qp["effect"]))
 
 
 def open_monster(eid):
@@ -88,19 +90,30 @@ def name_of(iid):
     return (gd.items.get(iid) or {}).get("name", iid)
 
 
-# Monsters / Items switch. A switch (not st.tabs) so clicking a drop can jump to
+# Monsters / Items / Effects switch. A switch (not st.tabs) so clicking a drop can jump to
 # the Items side: tabs can't be changed by code once they're on screen.
-if st.session_state.get("db_kind") not in ("Monsters", "Items"):
+KINDS = {"Monsters": "💀 Monsters", "Items": "📦 Items", "Effects": "✨ Effects"}
+if st.session_state.get("db_kind") not in KINDS:
     st.session_state["db_kind"] = "Monsters"
-kind = st.segmented_control("Show", ["Monsters", "Items"], key="db_kind", label_visibility="collapsed",
-                            format_func=lambda k: {"Monsters": "💀 Monsters", "Items": "📦 Items"}[k]) or "Monsters"
+kind = st.segmented_control("Show", list(KINDS), key="db_kind", label_visibility="collapsed",
+                            format_func=KINDS.get) or "Monsters"
 
 # Keep the address bar matching what's open, so it can always be copied and shared
-_cur = st.session_state.get("db_monster" if kind == "Monsters" else "db_item")
-_want = {("monster" if kind == "Monsters" else "item"): _cur} if _cur else {}
+_param, _short = {"Monsters": ("monster", "m"), "Items": ("item", "i"), "Effects": ("effect", "e")}[kind]
+_cur = st.session_state.get({"Monsters": "db_monster", "Items": "db_item", "Effects": "db_effect"}[kind])
+if kind == "Effects":                # an effect from a link or button is applied further down, this same run
+    _cur = st.session_state.get("_effect_next") or _cur
+_want = {_param: _cur} if _cur else {}
 if dict(st.query_params) != _want:
     st.query_params.from_dict(_want)
-    st.session_state["_db_qp"] = (("m" if kind == "Monsters" else "i"), _cur) if _cur else None
+    st.session_state["_db_qp"] = (_short, _cur) if _cur else None
+
+# Effects: its own view (app/effects_ui.py)
+if kind == "Effects":
+    import effects_ui
+    effects_ui.render(open_item)
+    sidebar_status()
+    st.stop()
 
 # Drop-time columns (planner/drop_time.py): shared help text and the note under each table
 DROP_TIME_HELP = {
