@@ -83,19 +83,6 @@ Python · Streamlit · SQL (MySQL / TiDB Cloud) · PyMySQL · pandas · Altair
 
 After a game patch, re-extract and run step 4 again.
 
-### Game art (optional)
-
-The site uses stand-in icons by default. To use the game's own pictures (only with permission from
-Games by Malcs):
-
-```powershell
-pip install pillow
-python loader\build_icons.py "E:\Tools\MelvorExtract"
-```
-
-then set `ICON_MODE=game` in `.env` (locally) or `ICON_MODE = "game"` in the app's Secrets (live site).
-The pictures go to `app/static/game/`, which is git-ignored until permission is confirmed.
-
 ### Deploying (Streamlit Community Cloud)
 
 Create an app from this repo with main file `app/Home.py`, and paste your database details (see
