@@ -14,6 +14,12 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-24
+### New: Open or sell?
+- A new Containers view on the Database page: every chest, geode, nest, survey find, gift, Agility reward box and shop pack, with its average value opened against its sale price, and whether to open or sell it
+- Click one to see what's inside, with each item's chance, amount and how much of the value it makes up
+- With your save: how many you have, what they're worth, and how much more you get by opening the right ones
+- Shop packs show their price, and how much GP of contents you get per token
+
 ### New: Find by effect
 - A new Effects view on the Database page: pick an effect like "Rune Preservation Chance", "Auto Eat Threshold" or "XP Gained" and see every source of it, biggest first
 - Covers toolbelt items, gear (bonuses and stats), shop upgrades, Astrology nodes, Mastery Guild ranks, pets, prayers, set bonuses and food, about 9,000 in all

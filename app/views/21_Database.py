@@ -56,6 +56,8 @@ if qp.get("monster") in cd.enemies and st.session_state.get("_db_qp") != ("m", q
     st.session_state.update(db_monster=qp["monster"], db_kind="Monsters", _db_qp=("m", qp["monster"]))
 if qp.get("item") in gd.items and st.session_state.get("_db_qp") != ("i", qp["item"]):
     st.session_state.update(db_item=qp["item"], db_kind="Items", _db_qp=("i", qp["item"]))
+if qp.get("view") == "containers" and st.session_state.get("_db_qp") != ("c", "containers"):
+    st.session_state.update(db_kind="Containers", _db_qp=("c", "containers"))
 if qp.get("effect") and st.session_state.get("_db_qp") != ("e", qp["effect"]):
     st.session_state.update(_effect_next=qp["effect"], db_kind="Effects", _db_qp=("e", qp["effect"]))
 
@@ -90,17 +92,21 @@ def name_of(iid):
     return (gd.items.get(iid) or {}).get("name", iid)
 
 
-# Monsters / Items / Effects switch. A switch (not st.tabs) so clicking a drop can jump to
+# Monsters / Items / Effects / Containers switch. A switch (not st.tabs) so clicking a drop can jump to
 # the Items side: tabs can't be changed by code once they're on screen.
-KINDS = {"Monsters": "💀 Monsters", "Items": "📦 Items", "Effects": "✨ Effects"}
+KINDS = {"Monsters": "💀 Monsters", "Items": "📦 Items", "Effects": "✨ Effects", "Containers": "🎁 Containers"}
 if st.session_state.get("db_kind") not in KINDS:
     st.session_state["db_kind"] = "Monsters"
 kind = st.segmented_control("Show", list(KINDS), key="db_kind", label_visibility="collapsed",
                             format_func=KINDS.get) or "Monsters"
 
 # Keep the address bar matching what's open, so it can always be copied and shared
-_param, _short = {"Monsters": ("monster", "m"), "Items": ("item", "i"), "Effects": ("effect", "e")}[kind]
-_cur = st.session_state.get({"Monsters": "db_monster", "Items": "db_item", "Effects": "db_effect"}[kind])
+_param, _short = {"Monsters": ("monster", "m"), "Items": ("item", "i"), "Effects": ("effect", "e"),
+                  "Containers": ("view", "c")}[kind]
+if kind == "Containers":
+    _cur = "containers"                   # /database?view=containers
+else:
+    _cur = st.session_state.get({"Monsters": "db_monster", "Items": "db_item", "Effects": "db_effect"}[kind])
 if kind == "Effects":                # an effect from a link or button is applied further down, this same run
     _cur = st.session_state.get("_effect_next") or _cur
 _want = {_param: _cur} if _cur else {}
@@ -112,6 +118,11 @@ if dict(st.query_params) != _want:
 if kind == "Effects":
     import effects_ui
     effects_ui.render(open_item)
+    sidebar_status()
+    st.stop()
+if kind == "Containers":                  # open or sell? (app/containers_ui.py)
+    import containers_ui
+    containers_ui.render(open_item)
     sidebar_status()
     st.stop()
 
