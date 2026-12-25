@@ -490,6 +490,22 @@ def _xp_share(skill_row):
     return max(0.0, min(1.0, (xp - lo) / (hi - lo))) if hi > lo else 0.0
 
 
+def notice():
+    """📢 button at the very top of the sidebar, next to the collapse arrow. Clicking it
+    shows app/notice.md. Edit that file to change the message; empty it (or delete it)
+    to hide the button."""
+    path = Path(__file__).parent / "notice.md"
+    text = path.read_text(encoding="utf-8").strip() if path.exists() else ""
+    if not text:
+        return
+    # Pull the button up into the empty strip beside the << arrow (the sidebar header)
+    st.sidebar.html("<style>.st-key-notice{margin-top:-3.6rem;width:fit-content;position:relative;z-index:1000}"
+                    ".st-key-notice button{padding:0.1rem 0.55rem;min-height:0}</style>")
+    with st.sidebar.container(key="notice"):
+        with st.popover("📢"):
+            st.markdown(text)
+
+
 def skill_list():
     """Melvor-style skill list: grouped, your level out of 99 and an XP bar.
     Clicking opens that skill's page. The selected skill is green, like the game."""

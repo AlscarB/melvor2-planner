@@ -3,7 +3,8 @@ changelog.py - reads CHANGELOG.md into entries for the Changelog page.
 
 The file format (see the comment at the top of CHANGELOG.md):
     ## 2026-12-20                 a date heading, newest first
-    ### New: Short title          an entry, starting with its category
+    ### New: Short title          an entry, starting with its category (New, Improved,
+                                  Fixed, Game data, or Note for announcements)
     - dot point                   what changed
 
 Anything inside <!-- --> is ignored, so the how-to note at the top of the
@@ -13,7 +14,7 @@ import re
 from pathlib import Path
 
 CHANGELOG = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
-CATEGORIES = {"New": "✨", "Improved": "🔧", "Fixed": "🐛", "Game data": "📦"}
+CATEGORIES = {"New": "✨", "Improved": "🔧", "Fixed": "🐛", "Game data": "📦", "Note": "📢"}
 
 
 def load(path=CHANGELOG):

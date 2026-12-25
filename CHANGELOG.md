@@ -8,10 +8,19 @@ How to add an entry (the site's Changelog page reads this file):
 - What changed, in plain words     <- dot points under it
 - Another point
 
-Categories: New, Improved, Fixed, Game data. For a Game data entry, put the
+Categories: New, Improved, Fixed, Game data, Note (announcements, shown with 📢). For a Game data entry, put the
 game version in the title (e.g. "Game data: 0.11.9-alpha.6") and the page
 links it to Patch notes. Anything inside these arrows is ignored.
 -->
+
+## 2026-12-25
+### Note: Merry Christmas!
+- Thanks to everyone using the planner, sending feedback and putting up with the odd broken page while it grew this year
+- Two days ago it got proper game art, level unlocks, drop-time numbers and a pile of "How it works" pictures. Hope they save you a few wiki tabs
+- Enjoy the break, and good luck with those pet rolls. Remember, you're never "due" one 🎄
+
+### New: 📢 notice button
+- A 📢 button at the top of the sidebar. If the site restarts or errors for a moment, it's most likely an update going out
 
 ## 2026-12-24
 ### New: Combat and pet "How it works" pictures
