@@ -19,6 +19,11 @@ links it to Patch notes. Anything inside these arrows is ignored.
 - Two days ago it got proper game art, level unlocks, drop-time numbers and a pile of "How it works" pictures. Hope they save you a few wiki tabs
 - Enjoy the break, and good luck with those pet rolls. Remember, you're never "due" one 🎄
 
+### Fixed: Level unlocks now lists everything
+- Unlocks in other skills now show up: trapless hunting under Strength, Ranching animals under Mining, Thieving targets and distractions under Agility, and more
+- New things on the list: locations, whole skills opening up (Agility needs Cooking 15), Astrology nodes, imbuements, item upgrades, equipment and prayer slots, Slayer masters, Ranching enclosures and land, Agility courses and techniques, Firemaking bonfires and the levels quests ask for
+- "Either one" requirements now read right: Terra needs Mining 8 or Strength 8, not both. The ✓ / 🔒 column knows this too
+
 ### New: 📢 notice button
 - A 📢 button at the top of the sidebar. If the site restarts or errors for a moment, it's most likely an update going out
 

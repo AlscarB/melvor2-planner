@@ -376,6 +376,38 @@ def main(extract_path: str):
     for sp in objects.get("ShopPurchase", []):
         if sp.get("Requirements"):
             combat.append(("ShopReqs", sp["Id"], sp.get("DisplayName") or sp["Id"], json.dumps(sp["Requirements"])))
+    # Level requirements on everything that isn't a skilling action, gear, prayer,
+    # spell, area, dungeon, farming plot or shop item (those are stored above),
+    # for the Level unlocks page: locations, skills opening up, Astrology nodes,
+    # imbuements, slots, Ranching enclosures, quests... Only the requirement
+    # lists are kept (planner/unlocks.py reads them, "IsOr" included).
+    req_keys = ("Requirements", "UnlockRequirements", "TraplessRequirements", "SecondaryRequirements")
+    node_owner = {}
+    for c in objects.get("AstrologyConstellation", []):
+        for key in ("MinorNodes", "MajorNodes", "StarNodes"):
+            for n in c.get(key) or []:
+                node_owner[strip(n)] = c.get("DisplayName") or c["Id"]
+    req_kinds = ["FishingLocation", "HuntingLocation", "ThievingLocation", "AgilityLocation",
+                 "AgilityCourse", "AgilityTechnique", "ThievingDistraction", "ThievingHeistBonus",
+                 "SkillNavigationOption", "QuestsNavigationOption", "FarmingCategory", "RecipeCategory",
+                 "FiremakingBonfire", "Imbuement", "ItemUpgrade", "EquipmentSlot", "PrayerSlot",
+                 "SlayerMaster", "RanchingLand", "RanchingEnclosure", "RanchingEnclosureUpgrade",
+                 "AstrologyNode", "Quest"]
+    for kind in req_kinds:
+        for o in objects.get(kind, []):
+            reqs = {k: o[k] for k in req_keys if o.get(k)}
+            if kind == "Quest":                     # levels a quest asks for before you start
+                vr = (o.get("VisualOnlyRequiredRequirements") or {}).get("Conditions")
+                reqs = {"Requirements": vr} if vr else {}
+            if "Level" not in json.dumps(reqs):
+                continue
+            rec = {"Kind": kind, "Id": o["Id"], "Name": item_name(o.get("DisplayName")) if o.get("DisplayName") else o["Id"],
+                   "Reqs": reqs}
+            if kind == "AstrologyNode":
+                rec["Constellation"] = node_owner.get(o["Id"])
+            if kind == "ItemUpgrade":
+                rec["Item"] = strip(o.get("UpgradedItem"))
+            combat.append(("LevelReq", f"{kind}:{o['Id']}", rec["Name"], json.dumps(rec)))
     # Shop subcategories with their category ("Firemaking Tools" -> Firemaking), for the Shop upgrades page
     cats = {c["Id"]: c.get("DisplayName") or c["Id"] for c in objects.get("ShopCategory", [])}
     for sc in objects.get("ShopSubcategory", []):

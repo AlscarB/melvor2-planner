@@ -18,8 +18,9 @@ setup_page("Level unlocks", "🔓")
 gd, _ = game_data()
 prof = profile()
 page_title("Level unlocks", "🔓", art="Icons/SkillIcon")
-st.caption("Everything each skill's levels unlock: gear, actions, prayers, spells, shop upgrades, toolbelt "
-           "items, farming plots, combat areas and dungeons.")
+st.caption("Everything each skill's levels unlock, including things in other skills (Strength unlocks "
+           "trapless hunting, Cooking opens up Agility): gear, actions, locations, whole skills, prayers, "
+           "spells, imbuements, shop upgrades, slots, Astrology nodes, Thieving distractions, quests and more.")
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -84,7 +85,7 @@ with right:
             with st.container(border=True):
                 st.markdown("**Coming up next**")
                 for level, rs in nxt:
-                    need = max(0, _XP_TABLE[level - 1] - xps.get(skill, 0))
+                    need = max(0, _XP_TABLE[min(level, len(_XP_TABLE)) - 1] - xps.get(skill, 0))
                     when = (f" · about {need / best_xp:,.1f} h at your best {best_xp:,.0f} XP/hr"
                             if best_xp else "")
                     names = ", ".join(r["name"] for r in rs[:6]) + (f" and {len(rs) - 6} more" if len(rs) > 6 else "")
@@ -109,16 +110,10 @@ with right:
     shown = ul.for_skill(ROWS, skill, lv, set(pick or []), hide and bool(prof), order.endswith("low"))
 
     def status(r):
-        """✓ when you meet every level it asks for, else what's still missing."""
+        """✓ when you meet every level it asks for (any one choice of an "or"), else what's missing."""
         if not prof:
             return ""
-        miss = []
-        if levels.get(skill, 1) < r["level"]:
-            miss.append(f"{r['level'] - levels.get(skill, 1)} levels")
-        for part in filter(None, (r["also"] or "").split(", ")):
-            s_, _, l_ = part.rpartition(" ")
-            if levels.get(s_, 1) < int(l_):
-                miss.append(part)
+        miss = ul.missing(r["needs"], levels)
         return "✓" if not miss else "🔒 " + ", ".join(miss)
 
     if not shown:
@@ -133,8 +128,9 @@ with right:
             column_config={"": st.column_config.ImageColumn(width="small"),
                            "Level": st.column_config.NumberColumn(width="small"),
                            "Unlocks": st.column_config.TextColumn(width="medium"),
-                           "Also needs": st.column_config.TextColumn(
-                               help="Other levels it needs too. It's listed under those skills as well.")})
+                           "Also needs": st.column_config.TextColumn(width="medium",
+                               help="Other levels it needs too (it's listed under those skills as well). "
+                                    "\"or\" means either one will do.")})
         st.caption(f"{len(shown):,} unlocks. Click one to open it.")
 
         # A click goes to where that thing lives (only on a NEW click)
@@ -142,7 +138,7 @@ with right:
         memo = f"_ul_sel_{skill}"
         if sel and st.session_state.get(memo) != sel:
             st.session_state[memo] = sel
-            kind, oid = shown[sel[0]]["link"]
+            kind, oid = shown[sel[0]]["link"] or (None, None)
             if kind == "item":
                 st.session_state.update(db_item=oid, _db_kind_next="Items", _db_qp=("i", oid))
                 st.switch_page("views/21_Database.py")
@@ -157,6 +153,8 @@ with right:
                 st.switch_page("views/18_Shop_upgrades.py")
             elif kind == "skill":
                 open_skill(oid)
+            elif kind == "quests":
+                st.switch_page("views/9_Quests.py")
         elif not sel:
             st.session_state[memo] = sel
 
