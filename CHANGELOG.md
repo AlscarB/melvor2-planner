@@ -14,6 +14,9 @@ links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
 ## 2026-12-26
+### Fixed: Bone Arrows and other Slayer ammo no longer listed as craftable
+- The game data has Beastcrafting recipes for Bone, Dragon Bone, Black Fang and Spectre arrows and bolts, but no skill shows them in-game (they're only in the Slayer shop and enemy drops for now). The planner was recommending them. Recipes the game doesn't show anywhere are now left out, and come back by themselves if a future update adds them to a skill
+
 ### New: Agility techniques, fastest route to 40
 - A Techniques box on the Agility page: time to 40 for each technique, what its bonus does, how many of your obstacles already get it, and the Agility level whose new course would cut the time most
 - Fastest route: pick a technique and a target level to see which course to run at each level and for how long. It reruns every course at each technique level with your bonuses, so it knows when a harder course takes over (or when another ground's course trains it faster at a quarter rate)

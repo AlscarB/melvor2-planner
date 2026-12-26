@@ -179,6 +179,10 @@ def main(extract_path: str):
         for cat in cfg.get("Categories", []) or []:
             owners[cat["Id"]].add(strip(entity))
     category_skill = {cat: next(iter(s)) for cat, s in owners.items() if len(s) == 1}
+    # Recipe categories no skill shows in its menu. Their recipes are in the
+    # data but not in the game (e.g. Slayer Ammo: Bone Arrows etc. as of
+    # 0.11.9, only from the Slayer shop and drops), so they're left out.
+    hidden_categories = {c["Id"] for c in objects.get("RecipeCategory", [])} - {strip(c) for c in owners}
 
     # Agility paths and Hunting animals are spread over several game objects;
     # combine each into one record first (see planner/synthetic.py)
@@ -192,6 +196,9 @@ def main(extract_path: str):
     skipped = []
     for source_type, (fixed_skill, handler) in m.HANDLERS.items():
         for r in objects.get(source_type, []):
+            if source_type == "ArtisanRecipe" and strip(r.get("Category")) in hidden_categories:
+                skipped.append(f"{source_type}:{r['Id']} (category not in any skill's menu)")
+                continue
             skill = fixed_skill or skill_from_requirements(r.get("Requirements"))
             if skill is None:
                 skill = category_skill.get(r.get("Category"))
@@ -557,7 +564,7 @@ def main(extract_path: str):
           f"{len(bonuses)} bonuses, {len(guild_tasks)} guild tasks, {len(reqs)} requirements, "
           f"{len(combat)} combat records.")
     if skipped:
-        print(f"Skipped {len(skipped)} recipes with no skill: {', '.join(skipped[:10])}")
+        print(f"Skipped {len(skipped)} recipes (no skill, or not in any skill's menu): {', '.join(skipped[:10])}")
 
 
 if __name__ == "__main__":
