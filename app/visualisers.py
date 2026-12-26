@@ -674,8 +674,9 @@ def agility(key="agi", skill="Agility"):
         summary += (f" The weakest is #{hard['Obstacle']} ({hard['Technique']}, {hard['Success']}%): raising that "
                     "technique helps most.")
     st.markdown(summary)
-    note = ("Success: 100% once your technique level is at least the obstacle's difficulty; below that, "
-            "0.95^(gap ÷ 2). Traps start at 80%. Worked out exactly for the whole lap, restarts included.")
+    note = ("Success: 100% once your technique level is above the obstacle's difficulty; otherwise "
+            "0.95^(gap ÷ 2), gap = difficulty − your level + 1. Traps start at 80%. Worked out exactly for the "
+            "whole lap, restarts included.")
     st.caption(note)
     save_button(key, f"Agility: {row['name']}", diagram, [summary, "", note], f"agility-{_slug(row['name'])}.png")
 
@@ -753,6 +754,68 @@ def fishing_specials(key="spc", skill="Fishing"):
     st.caption(note)
     save_button(key, f"Fishing specials: {row['name']}", tree_svg, [summary, ""] + lines + ["", note],
                 f"fishing-specials-{_slug(row['name'])}.png")
+
+
+# ---------------------------------------------------------------------
+# Agility techniques: where technique XP goes, and success vs difficulty
+# ---------------------------------------------------------------------
+
+def techniques(key="tech", skill="Agility"):
+    st.markdown("**Techniques** level from laps on the five **training grounds**. Each lap gives the path's "
+                "**main technique** (the one most of its obstacles use) the full Technique XP and every other "
+                "technique on it **a quarter**. Your technique level against an obstacle's **difficulty** sets "
+                "its success chance, and from the difficulty up you also get the technique's own bonus there.")
+    row = _pick_action(key, "Agility", label="Training path",
+                       keep=lambda r: bool((r.get("extra") or {}).get("main_technique")))
+    if not row:
+        st.info("No training-ground path here yet.")
+        return
+    ex = row.get("extra") or {}
+    main = ex["main_technique"]
+    techs = {k[:-len("_xp_per_hr")]: v for k, v in ex.items() if k.endswith("_xp_per_hr")}
+    laps = ex.get("laps_per_hr") or 0
+    others = [t for t in techs if t != main]
+    # Tree: a lap -> main technique (full) and the others (quarter)
+    parts = [_box(450, 10, 300, 80, "One lap", f"{laps:.1f}/hr", colour=GREY)]
+    kids = [(main, techs.get(main, 0), "full XP", GREEN)] + [(t, techs[t], "a quarter", "#d9a441") for t in others]
+    n = len(kids)
+    for i, (t, v, how, col) in enumerate(kids):
+        x = 450 + (i - (n - 1) / 2) * 300 if n > 1 else 450
+        parts += [_branch(450, 90, x, 170, "", col),
+                  _box(x, 170, 260, 100, t, f"{v:,}/hr", how, col)]
+    tree = _svg(parts, 280)
+    st.markdown(tree, unsafe_allow_html=True)
+    # Success for one obstacle by how far below its difficulty you are
+    # under = how many levels your technique is below the obstacle's difficulty
+    # (None = above it). gap = difficulty - level + 1 = under + 1
+    steps = [None] + list(range(0, 19, 2))
+    nobs = len(ex.get("obstacles") or []) or 1
+    top = 160
+    bars = []
+    for i, under in enumerate(steps):
+        p = 1.0 if under is None else 0.95 ** ((under + 1) / 2)
+        h = top * p
+        x = 40 + i * 78
+        lab = "above" if under is None else ("equal" if under == 0 else f"{under} under")
+        bars.append(f'<rect x="{x}" y="{200 - h}" width="56" height="{h}" rx="4" fill="{GREEN if under is None else "#d9a441"}"/>'
+                    f'<text x="{x + 28}" y="{192 - h}" text-anchor="middle" fill="#e8e8e8" font-size="13">{p:.0%}</text>'
+                    f'<text x="{x + 28}" y="222" text-anchor="middle" fill="#cfcfcf" font-size="13">{lab}</text>'
+                    f'<text x="{x + 28}" y="242" text-anchor="middle" fill="#8a93a3" font-size="12">lap {p ** nobs:.0%}</text>')
+    curve = (f'<svg viewBox="0 0 900 252" width="100%" style="max-width:900px" font-family="sans-serif">'
+             f'<text x="0" y="14" fill="#9aa3ad" font-size="14">Success on one obstacle by your level vs its difficulty '
+             f'("lap" = all {nobs} at that gap, no fails)</text>{"".join(bars)}</svg>')
+    st.markdown(curve, unsafe_allow_html=True)
+    summary = (f"{row['name']}: {laps:.1f} laps an hour gives {main} {techs.get(main, 0):,} XP an hour"
+               + (", and " + ", ".join(f"{t} {techs[t]:,}" for t in others) if others else "") + ".")
+    st.markdown(summary)
+    note = ("Labels: your technique level against the obstacle's difficulty ('2 under' = 2 levels below it). "
+            "Success = 0.95^(gap ÷ 2), gap = difficulty − level + 1, so it's only 100% once you're above it. The "
+            "technique's own bonus turns on once your level is at least the difficulty. Technique XP isn't raised "
+            "by XP bonuses.")
+    st.caption(note)
+    both = _svg([f'<g>{tree[tree.index(">") + 1:tree.rindex("</svg>")]}</g>',
+                 f'<g transform="translate(0,290)">{curve[curve.index(">") + 1:curve.rindex("</svg>")]}</g>'], 560)
+    save_button(key, f"Techniques: {row['name']}", both, [summary, "", note], f"techniques-{_slug(row['name'])}.png")
 
 
 # ---------------------------------------------------------------------
@@ -1034,6 +1097,8 @@ VISUALISERS = {
               "skills": ARTISAN_STEPS},
     "cooking": {"title": "🍳 Burning and Preservation on Fail", "fn": cooking,
                 "effects": ["Preservation Chance On Fail", "Proficiency", "Difficulty"], "skills": ["Cooking"]},
+    "techniques": {"title": "🧗 Technique XP and difficulty", "fn": techniques, "effects": [],
+                   "skills": ["Agility"]},
     "agility": {"title": "🏃 Obstacles, fails and restarts", "fn": agility,
                 "effects": ["Repeat Failed Obstacle Chance", "Skip Obstacle Chance", "Obstacle Difficulty",
                             "Trap Success Chance", "Keep Obstacle Reward On Fail"], "skills": ["Agility"]},

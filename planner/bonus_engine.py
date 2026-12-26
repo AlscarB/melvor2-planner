@@ -947,6 +947,128 @@ def technique_targets(gd, profile, rows):
     return out
 
 
+# What each technique's own bonus does once your level reaches an obstacle's
+# difficulty (AgilityTechnique.DifficultyMetBonuses in the game data)
+TECHNIQUES = ("Climbing", "Jumping", "Evading", "Balancing", "Rappelling")
+TECHNIQUE_CAP = 40
+
+
+def technique_bonus_text(gd, tech):
+    """'20% chance to retry a failed obstacle instead of restarting' etc."""
+    words = {"RepeatFailedObstacleChance": "{:.0%} chance to retry a failed obstacle instead of restarting",
+             "FlatObstacleRewardQuantity": "+{:g} obstacle reward",
+             "PercentInterval": "{:.0%} faster obstacles",
+             "FlatTrapSuccessChance": "+{:.0%} trap success",
+             "SkipObstacleChance": "{:.0%} chance to skip an obstacle"}
+    for a in gd.actions:
+        if a["skill_id"] != "Agility":
+            continue
+        for st_, v in (a["raw"].get("TechniqueBonuses") or {}).get(tech, []):
+            w = words.get(st_)
+            return w.format(abs(v)) if w else f"{st_} {v:g}"
+    return ""
+
+
+def _technique_courses(gd, profile, rank_overrides, tech):
+    """Training-ground paths that give this technique XP, with your bonuses.
+    Each: (action, mods, context, open now?, Agility level that would open it or None)."""
+    active = active_bonuses(gd, profile, rank_overrides) if profile else []
+    out = []
+    for a in gd.actions:
+        raw = a["raw"]
+        if a["skill_id"] != "Agility" or not (raw.get("Course") or {}).get("GivesTechniqueXP", True):
+            continue
+        if not any(strip(o.get("Technique")) == tech for o in raw.get("Obstacles") or []):
+            continue
+        mods = mods_for_action(a, active)[0]
+        ctx = player_context(a, profile) if profile else {"techniques": {}, "shortcuts": set()}
+        if profile:
+            unlock, missing = check_requirements(a, profile, gd, rank_overrides)
+        else:
+            unlock, missing = "ok", []
+        # Locked only by your Agility level? Then say which level opens it
+        need = None
+        if unlock != "ok" and missing and all(re.fullmatch(r"Agility level \d+", x) for x in missing):
+            need = max(int(re.search(r"\d+", x).group()) for x in missing)
+        out.append((a, mods, ctx, unlock == "ok", need))
+    return out
+
+
+def technique_route(gd, profile, tech, target=TECHNIQUE_CAP, rank_overrides=None, agility_level=None,
+                    _courses=None):
+    """Fastest way to take one technique from your level to `target`.
+    Level by level: rerun every course that gives this technique XP at that
+    technique level (your success chance goes up as you level, so harder
+    courses get better), take the one with the most technique XP per hour.
+    Your other techniques stay where they are.
+    agility_level: pretend your Agility level is this (to see what a locked
+    course would save). Returns {hours, steps: [{from, to, name, action_id,
+    xp_hr, hours}], start, xp_now} or None when nothing gives XP yet."""
+    from planner.save_reader import technique_xp_for_level
+    courses = _courses if _courses is not None else _technique_courses(gd, profile, rank_overrides, tech)
+    techs = (profile or {}).get("techniques", {})
+    start = techs.get(tech, {}).get("level", 1)
+    xp_now = techs.get(tech, {}).get("xp", 0.0)
+    target = min(TECHNIQUE_CAP, target)
+    usable = [c for c in courses if c[3] or (agility_level and c[4] and c[4] <= agility_level)]
+    steps, total = [], 0.0
+    key = f"{tech}_xp_per_hr"
+    for lvl in range(start, target):
+        best = None
+        for a, mods, ctx, _, _ in usable:
+            c = dict(ctx)
+            c["techniques"] = {**ctx.get("techniques", {}), tech: lvl}
+            r = m.HANDLERS[a["source_type"]][1](a["raw"], mods, c)
+            v = (r.get("extra") or {}).get(key, 0)
+            if v and (best is None or v > best[1]):
+                best = (a, v)
+        if not best:
+            return None if not steps else {"hours": None, "steps": steps, "start": start, "xp_now": xp_now}
+        need = max(0.0, technique_xp_for_level(lvl + 1) - max(xp_now, technique_xp_for_level(lvl)))
+        h = need / best[1]
+        total += h
+        a, v = best
+        if steps and steps[-1]["action_id"] == a["action_id"]:
+            steps[-1].update(to=lvl + 1, hours=steps[-1]["hours"] + h, xp_hr_end=round(v))
+        else:
+            steps.append({"from": lvl, "to": lvl + 1, "name": a["name"], "action_id": a["action_id"],
+                          "xp_hr": round(v), "xp_hr_end": round(v), "hours": h})
+    return {"hours": total, "steps": steps, "start": start, "xp_now": xp_now}
+
+
+def technique_overview(gd, profile, rank_overrides=None, target=TECHNIQUE_CAP):
+    """One row per technique: level, route to target, what its bonus does, how
+    many obstacles on courses you can run already get that bonus, and the
+    Agility level whose course would cut the time most (if any)."""
+    out = []
+    for tech in TECHNIQUES:
+        courses = _technique_courses(gd, profile, rank_overrides, tech)
+        route = technique_route(gd, profile, tech, target, rank_overrides, _courses=courses)
+        # Bonus coverage: obstacles of this technique on every course you can run
+        level = ((profile or {}).get("techniques", {}).get(tech) or {}).get("level", 1)
+        diffs = []
+        for a in gd.actions:
+            if a["skill_id"] != "Agility":
+                continue
+            if profile and check_requirements(a, profile, gd, rank_overrides)[0] != "ok":
+                continue
+            diffs += [o["Difficulty"] for o in a["raw"].get("Obstacles") or [] if strip(o.get("Technique")) == tech]
+        # A locked course worth unlocking: try each Agility level that opens one
+        hint = None
+        now_hrs = route["hours"] if route and route["hours"] else None
+        if profile:
+            for need in sorted({c[4] for c in courses if c[4]}):
+                alt = technique_route(gd, profile, tech, target, rank_overrides, agility_level=need, _courses=courses)
+                # worth it: 10%+ faster, or the first course that trains it at all
+                if alt and alt["hours"] and (now_hrs is None or alt["hours"] < now_hrs * 0.9):
+                    names = sorted({c[0]["name"] for c in courses if c[4] == need})
+                    hint = {"agility": need, "hours": alt["hours"], "courses": names}
+                    break
+        out.append({"technique": tech, "level": level, "route": route, "bonus": technique_bonus_text(gd, tech),
+                    "bonus_on": sum(level >= d for d in diffs), "obstacles": len(diffs), "hint": hint})
+    return out
+
+
 # ---------------------------------------------------------------------
 # 7. Ranching: animal comparison and your ranch
 # ---------------------------------------------------------------------

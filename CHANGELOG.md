@@ -13,6 +13,20 @@ game version in the title (e.g. "Game data: 0.11.9-alpha.6") and the page
 links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
+## 2026-12-26
+### New: Agility techniques, fastest route to 40
+- A Techniques box on the Agility page: time to 40 for each technique, what its bonus does, how many of your obstacles already get it, and the Agility level whose new course would cut the time most
+- Fastest route: pick a technique and a target level to see which course to run at each level and for how long. It reruns every course at each technique level with your bonuses, so it knows when a harder course takes over (or when another ground's course trains it faster at a quarter rate)
+- New "How it works" picture: where a lap's technique XP goes, and how success drops below an obstacle's difficulty
+- New guide entry: Agility techniques
+
+### Fixed: Agility success wording
+- Obstacles are 100% once your technique level is ABOVE their difficulty (at exactly the difficulty it's 97.5%). The Agility picture said "at least"
+
+### Fixed: Your armour now breaks like it does in the game
+- Your armour only counts until an enemy lands a hit of at least twice your armour. Then it's gone until the next enemy spawns. The planner used to count it on every hit, which made armour set bonuses (Meteorite, Refined Meteorite, Ironsteel) look far better against strong enemies than they are
+- Damage taken, food per hour, danger ratings and the best-gear finder on the Combat page all use this now
+
 ## 2026-12-25
 ### Note: Merry Christmas!
 - Thanks to everyone using the planner, sending feedback and putting up with the odd broken page while it grew this year

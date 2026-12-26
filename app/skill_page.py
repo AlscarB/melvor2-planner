@@ -22,7 +22,8 @@ import streamlit as st
 from common import (setup_page, sidebar_status, game_data, rates, profile, icon, need_save_note,
                     farm_setup_box, SKILL_EMOJI, art_on, unlock_link)
 # planner/ is importable once common.py has run (it adds the project folder to the path)
-from planner.bonus_engine import technique_targets
+from planner.bonus_engine import technique_targets, technique_overview, technique_route, TECHNIQUE_CAP
+from planner.drop_time import fmt_hours
 from planner.save_reader import _XP_TABLE      # _XP_TABLE[n] = total XP needed for level n+1
 
 
@@ -56,6 +57,100 @@ def _level_only(r, skill):
     if r["unlock"] in ("ok", "equip"):
         return True
     return all(re.fullmatch(rf"{skill} level \d+", m) for m in r["missing"])
+
+
+def _technique_section(gd):
+    """Techniques overview + the fastest route to a target level for one of them.
+    Maths: planner/bonus_engine.py technique_route / technique_overview."""
+    from common import rank_overrides
+    prof = profile()
+    st.subheader("Techniques")
+    st.caption("Techniques are mini-skills that cap at level 40. Only the five training grounds give technique "
+               "XP: each lap gives the path's main technique (the one most of its obstacles use) the full amount "
+               "and any other technique on it a quarter. Higher levels mean fewer fails, so the fastest course "
+               "changes as you level. Times use your bonuses and your Agility level now.")
+    key = ("_tech_ov", id(prof), tuple(sorted(rank_overrides().items())))
+    if st.session_state.get("_tech_ov_key") != key:
+        st.session_state["_tech_ov"] = technique_overview(gd, prof, rank_overrides())
+        st.session_state["_tech_ov_key"] = key
+    ov = st.session_state["_tech_ov"]
+
+    def hint_text(o):
+        h = o["hint"]
+        if not h:
+            return ""
+        names = " / ".join(sorted({n.split(" (")[0] for n in h["courses"]}))
+        return f"Agility {h['agility']}: {fmt_hours(h['hours'])} ({names})"
+
+    rows = []
+    for o in ov:
+        r = o["route"]
+        if o["level"] >= TECHNIQUE_CAP:
+            time_to = "Maxed"
+        elif r and r["hours"]:
+            time_to = fmt_hours(r["hours"])
+        else:
+            time_to = "No course yet"
+        rows.append({"Technique": o["technique"], "Level": o["level"], f"Time to {TECHNIQUE_CAP}": time_to,
+                     "Its bonus": o["bonus"].replace(" instead of restarting", ""),
+                     "Bonus on": f"{o['bonus_on']} / {o['obstacles']}" if o["obstacles"] else "-",
+                     "Faster once you reach": hint_text(o)})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", column_config={
+        "Its bonus": st.column_config.TextColumn(width="medium", help="Turns on for an obstacle once your technique "
+                                                 "level is at least that obstacle's difficulty."),
+        "Bonus on": st.column_config.TextColumn(help="Obstacles of this technique (on courses you can run) "
+                                                "that already get its bonus."),
+        "Faster once you reach": st.column_config.TextColumn(width="large", help="The first Agility level that "
+                                                             "opens a course which would cut this time by 10% or more."),
+    })
+
+    # ---- Route for one technique
+    st.markdown("**Fastest route**")
+    names = [o["technique"] for o in ov]
+    c1, c2 = st.columns([3, 2])
+    tech = c1.pills("Technique", names, default=names[0], key="tech_route_pick") or names[0]
+    o = next(x for x in ov if x["technique"] == tech)
+    if o["level"] >= TECHNIQUE_CAP:
+        st.success(f"{tech} is maxed at {TECHNIQUE_CAP}.")
+        return
+    target = c2.slider("To level", o["level"] + 1, TECHNIQUE_CAP, TECHNIQUE_CAP, key=f"tech_route_to_{tech}")
+    route = (o["route"] if target == TECHNIQUE_CAP else
+             technique_route(gd, prof, tech, target, rank_overrides()))
+    if not route or not route["steps"]:
+        h = o["hint"]
+        st.info(f"No course you can run gives {tech} XP yet."
+                + (f" {', '.join(h['courses'])} opens at Agility {h['agility']}." if h else ""))
+        return
+    steps = route["steps"]
+    table = pd.DataFrame([{
+        "Levels": f"{s_['from']} → {s_['to']}", "Course": s_["name"],
+        "Technique XP/hr": (f"{s_['xp_hr']:,}" if s_["xp_hr"] == s_["xp_hr_end"]
+                            else f"{s_['xp_hr']:,} → {s_['xp_hr_end']:,}"),
+        "Time": fmt_hours(s_["hours"]),
+    } for s_ in steps])
+    ev = st.dataframe(table, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                      key=f"tech_route_tbl_{tech}", column_config={
+                          "Technique XP/hr": st.column_config.TextColumn(
+                              help="Goes up within a stage as fewer obstacles fail."),
+                      })
+    total = route["hours"]
+    msg = (f"**{tech} {route['start']} → {target}: {fmt_hours(total)}** of training."
+           if total else f"Only part of the way: no course you can run gets {tech} past level {steps[-1]['to']}.")
+    h = o["hint"] if target == TECHNIQUE_CAP else None
+    if h and total:
+        msg += (f" At Agility {h['agility']}, {' / '.join(h['courses'])} would make it {fmt_hours(h['hours'])}"
+                f" ({1 - h['hours'] / total:.0%} less).")
+    st.markdown(msg)
+    st.caption("Click a row to open that course on Action detail. Your other techniques are kept where they are, "
+               "though they also get a little XP from the quarter share.")
+    picked = ev.selection.rows if ev and ev.selection else []
+    memo = f"_tech_route_last_{tech}"
+    if picked and st.session_state.get(memo) != picked[0]:
+        st.session_state[memo] = picked[0]
+        st.session_state["detail_action"] = steps[picked[0]]["action_id"]
+        st.switch_page("views/2_Action_detail.py")
+    elif not picked:
+        st.session_state.pop(memo, None)
 
 
 def level_plan(skill_rows, skill, xp_now, target, gathering_only=False):
@@ -331,6 +426,10 @@ def render(skill):
         with st.expander(f"What's blocking {len(blocked)} of these", expanded=False):
             for r in blocked:
                 st.markdown(f"**{r['name']}**: " + "; ".join(r["missing"]))
+
+    # ---- Agility: levelling your techniques ------------------------------------
+    if skill == "Agility" and profile():
+        _technique_section(gd)
 
     # ---- Agility: what each technique level opens up ---------------------------
     if skill == "Agility" and profile():

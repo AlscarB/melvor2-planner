@@ -444,11 +444,33 @@ def _hit_damage(formula, avg_normal, max_normal, max_hp):
     return avg_normal * pct, max_normal * pct
 
 
-def enemy_attacks(cd, player, enemy, enemy_stances):
+def armour_kept(armour, e_max, mult, hits_per_fight):
+    """How much of your armour counts on average over one fight, and whether
+    a hit can ever break it. CharacterComponent.cs: armour comes off each hit
+    until one hit, AFTER armour, still does at least your armour (so a hit of
+    2x your armour before armour). Then it's broken until the next enemy
+    spawns (PlayerComponent.OnStartFighting resets it).
+      p = chance one landed hit breaks it (rolls are 1..max hit, even odds)
+      hits with armour, on average = (1 - (1-p)^N) / p   (N = hits that land per fight)
+    Returns (armour to use for an average hit, armour for the biggest hit)."""
+    if armour <= 0:
+        return 0.0, 0.0
+    need = math.ceil(2 * armour / mult) if mult > 0 else float("inf")   # roll that breaks it
+    p = max(0.0, (e_max - need + 1) / e_max) if e_max else 0.0
+    if p <= 0:
+        return armour, armour                       # nothing it does can break it
+    n = max(1.0, hits_per_fight)
+    kept = (1 - (1 - p) ** n) / p
+    return armour * min(1.0, kept / n), 0.0         # its biggest hit lands on broken armour
+
+
+def enemy_attacks(cd, player, enemy, enemy_stances, turns_per_fight=None):
     """Expected damage you take per enemy turn, the biggest single turn
     (all of one attack's hits landing at max), damage over time, and turns
     you lose to stuns. Each special attack has its own chance to be used;
-    the normal attack is used the rest of the time."""
+    the normal attack is used the rest of the time.
+    turns_per_fight = its turns before it dies, for working out when your
+    armour breaks (None = armour counts on every hit)."""
     raw = cd.enemies.get(enemy.enemy_id, {})
     specials = [(cd.attacks.get(strip(a["Attack"])), a["Chance"]) for a in raw.get("Attacks") or []]
     specials = [(a, c) for a, c in specials if a]
@@ -466,10 +488,15 @@ def enemy_attacks(cd, player, enemy, enemy_stances):
         mult = (1 - resistance(cd, player, enemy.power, tri)) * (1 + total(player.mods, "PercentDamageTaken", sit))
         avg_norm = (1 + e_max) / 2
         out["hit_chance"] += share_st * e_hit
+        # your armour, until a big enough hit breaks it
+        if turns_per_fight is None:
+            arm, arm_max = player.armour, player.armour
+        else:
+            arm, arm_max = armour_kept(player.armour, e_max, mult, turns_per_fight * e_hit)
         # normal attack: one avoidable hit
-        normal_avg = e_hit * avg_damage(1, e_max, mult, player.armour)
+        normal_avg = e_hit * avg_damage(1, e_max, mult, arm)
         out["per_turn"] += share_st * normal_share * normal_avg
-        out["burst"] = max(out["burst"], max(1, int(e_max * mult - player.armour)))
+        out["burst"] = max(out["burst"], max(1, int(e_max * mult - arm_max)))
         for atk, chance in specials:
             avoidable = atk.get("IsAvoidable", True)
             land = e_hit if avoidable else 1.0
@@ -485,8 +512,8 @@ def enemy_attacks(cd, player, enemy, enemy_stances):
                     a_sum += a
                     m_sum += mx_
                 if a_sum or m_sum:
-                    turn_avg += n * land * max(1.0, a_sum * mult - player.armour)
-                    turn_max += n * max(1.0, m_sum * mult - player.armour)
+                    turn_avg += n * land * max(1.0, a_sum * mult - arm)
+                    turn_max += n * max(1.0, m_sum * mult - arm_max)
                 landed_hits += n * land
             out["per_turn"] += share_st * chance * turn_avg
             out["burst"] = max(out["burst"], int(turn_max))
@@ -553,7 +580,8 @@ def fight(cd, player, enemy, enemy_stances, spawn_ms=SPAWN_MS, xp_mods=None):
     kills_hr = 3_600_000 / cycle_ms if cycle_ms else 0
 
     # ---- It hitting you: normal attack + special attacks + their effects
-    enemy_side = enemy_attacks(cd, player, enemy, enemy_stances)
+    enemy_side = enemy_attacks(cd, player, enemy, enemy_stances,
+                               turns_per_fight=kill_ms / enemy.interval if enemy.interval else 1)
     # Stuns: you lose turns, so kills take longer (time lost per ms of fighting)
     stun_rate = min(0.9, enemy_side["stun_ms_per_turn"] / enemy.interval)
     kill_ms = kill_ms / (1 - stun_rate)
