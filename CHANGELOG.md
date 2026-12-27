@@ -13,6 +13,12 @@ game version in the title (e.g. "Game data: 0.11.9-alpha.6") and the page
 links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
+## 2026-12-27
+### Improved: Item pictures in loadouts
+- The Equipment Loadout panel on each skill page shows what's in each slot as its picture, with the game's empty-slot outline for empty ones
+- The slot details and the "Swap in what you own" list show the items' pictures too
+- The Loadouts page has a picture of each skill and of the best upgrade to get
+
 ## 2026-12-26
 ### Fixed: Bone Arrows and other Slayer ammo no longer listed as craftable
 - The game data has Beastcrafting recipes for Bone, Dragon Bone, Black Fang and Spectre arrows and bolts, but no skill shows them in-game (they're only in the Slayer shop and enemy drops for now). The planner was recommending them. Recipes the game doesn't show anywhere are now left out, and come back by themselves if a future update adds them to a skill

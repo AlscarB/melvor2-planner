@@ -7,11 +7,37 @@ windows: the same panel sits in the page instead (CSS below).
 """
 import streamlit as st
 
-from common import game_data, profile, farm_setup, rank_overrides, _save_token, _STAMP, SKILL_EMOJI
+from common import game_data, profile, farm_setup, rank_overrides, _save_token, _STAMP, SKILL_EMOJI, \
+    game_art, icon
 
-# Stand-in icons per slot (no game icons until Games by Malcs says yes)
+# Stand-in icons per slot, for empty slots when the game's art is switched off
 SLOT_EMOJI = {"Cape": "🧥", "Helmet": "⛑️", "Torso": "👕", "Legs": "👖", "Gloves": "🧤", "Boots": "👢",
               "Potion": "🧪", "Utility1": "💍", "Utility2": "💍", "Catalyst": "⚗️"}
+
+
+def item_pic(item_id):
+    """Picture link for an item: the game's own icon when the art is on,
+    otherwise the stand-in badge (same switch as everywhere else)."""
+    if not item_id:
+        return None
+    art = game_art()
+    if art:
+        url = art.for_id("Item", item_id)
+        if url:
+            return url
+    return icon((game_data()[0].items.get(item_id) or {}).get("name", item_id))
+
+
+def _empty_pic(slot_type):
+    """The game's empty-slot picture (helmet outline etc.), or None with the art off."""
+    art = game_art()
+    return art.for_id("ToolbeltSlotType", (slot_type or "").split(":")[-1]) if art else None
+
+
+def _img(url, size=20):
+    """An inline <img> for text lines next to item names."""
+    return (f'<img src="{url}" width="{size}" height="{size}" style="vertical-align:middle;'
+            f'margin-right:4px;object-fit:contain">') if url else ""
 
 PANEL_CSS = """
 <style>
@@ -27,6 +53,12 @@ PANEL_CSS = """
   .st-key-loadout_panel [class*="st-key-slot"] button { height: 58px; padding: 0 !important; border-radius: 6px;
       background: #2a2218; border: 1px solid #4a3a22; }
   .st-key-loadout_panel [class*="st-key-slot"] button p { font-size: 1.15rem; line-height: 1.05; }
+  /* Item pictures in the slots (button labels shrink images to the text height by default) */
+  .st-key-loadout_panel [class*="st-key-slot"] button img { height: 34px !important; width: 34px !important;
+      max-height: none !important; object-fit: contain; vertical-align: middle; }
+  .st-key-loadout_panel [class*="st-key-slot"] button p:has(img) { font-size: .72rem; }
+  .st-key-loadout_panel [class*="st-key-slotemp"] button img,
+  .st-key-loadout_panel [class*="st-key-slotlock"] button img { opacity: .45; }
   .st-key-loadout_panel [class*="st-key-slotup"] button { border: 2px solid #43a047 !important; }
   .st-key-loadout_panel [class*="st-key-slotlock"] button { opacity: .55; }
   .st-key-loadout_panel [class*="st-key-slotsel"] button { border: 2px solid #f0c860 !important; }
@@ -96,17 +128,25 @@ def _panel(skill):
             for s in [s for s in slots if s["y"] == y]:
                 up = s["owned"] is not None
                 state = "slotlock" if not s["unlocked"] else ("slotsel" if st.session_state.get(sel_key) == s["slot"]
-                                                              else ("slotup" if up else "slot"))
-                icon = "🔒" if not s["unlocked"] else (SKILL_EMOJI.get(skill, "🛠️") if s["label"] == "Tool"
-                                                       else SLOT_EMOJI.get(s["label"], "🔸"))
-                badge = f"  \n{_pct(s['owned'])}" if up else ("  \n·" if s["now"] else "")
+                                                              else ("slotup" if up else
+                                                                    ("slot" if s["now"] else "slotemp")))
+                # The item in the slot (its picture), else the empty-slot picture, else an emoji
+                pic = item_pic(s["now"]) or _empty_pic(s["type"])
+                if not s["unlocked"]:
+                    face = "🔒"
+                elif pic:
+                    face = f"![{s['now_name'] or s['pretty']}]({pic})"
+                else:
+                    face = SKILL_EMOJI.get(skill, "🛠️") if s["label"] == "Tool" else SLOT_EMOJI.get(s["label"], "🔸")
+                badge = f"  \n{_pct(s['owned'])}" if up else ("" if pic and s["now"] else
+                                                                 ("  \n·" if s["now"] else ""))
                 tip = (f"{s['pretty']}: locked ({s['unlock_text']})" if not s["unlocked"]
                        else f"{s['pretty']}: {s['now_name']}")
-                if cols[s["x"]].button(f"{icon}{badge}", key=f"{state}_{skill}_{s['slot']}", help=tip,
+                if cols[s["x"]].button(f"{face}{badge}", key=f"{state}_{skill}_{s['slot']}", help=tip,
                                        width="stretch"):
                     st.session_state[sel_key] = None if st.session_state.get(sel_key) == s["slot"] else s["slot"]
                     st.rerun(scope="fragment")                 # redraw just the panel
-        st.markdown('<div class="lo-muted">Green border: you own something better. · = something equipped. '
+        st.markdown('<div class="lo-muted">Green border: you own something better (with the gain). '
                     'Click a slot for details.</div>', unsafe_allow_html=True)
 
         # Details for the picked slot
@@ -120,8 +160,8 @@ def _panel(skill):
             st.markdown(f"**Swap in what you own: <span class='lo-green'>{gain:+.1%}</span> "
                         f"{'XP' if metric == 'xp_hr' else 'GP'}/hr**", unsafe_allow_html=True)
             gd = game_data()[0]
-            names = [(gd.items.get(i) or {}).get("name", i) for i in res["swaps"].values()]
-            st.caption(", ".join(names))
+            names = [f'{_img(item_pic(i), 18)}{(gd.items.get(i) or {}).get("name", i)}' for i in res["swaps"].values()]
+            st.markdown(f'<div class="lo-muted">{" · ".join(names)}</div>', unsafe_allow_html=True)
         else:
             st.caption("You're already using the best of what you own here.")
         tries = st.session_state.setdefault("loadout_try", {})
@@ -141,14 +181,14 @@ def _slot_details(skill, s, metric):
     if not s["unlocked"]:
         st.caption(f"Locked: {s['unlock_text']}")
         return
-    st.markdown(f"Now: {s['now_name']}")
+    st.markdown(f"Now: {_img(item_pic(s['now']))}{s['now_name']}", unsafe_allow_html=True)
 
     def line(title, o):
         cost = ""
         if o["used_up"]:
             cost = f" · uses ~{o['uses_hr']:,.0f}/hr (<span class='lo-red'>{o['cost_hr']:,.0f} GP/hr</span>)"
         where = f" · in {o['where']}" if o["own"] else ""
-        st.markdown(f"{title}: **{o['name']}** <span class='lo-green'>{_pct(o)} {unit}/hr</span>{where}{cost}",
+        st.markdown(f"{title}: {_img(item_pic(o['item']))}**{o['name']}** <span class='lo-green'>{_pct(o)} {unit}/hr</span>{where}{cost}",
                     unsafe_allow_html=True)
 
     if s["owned"]:

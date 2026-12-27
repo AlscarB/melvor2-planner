@@ -8,7 +8,8 @@ import streamlit as st
 
 from common import setup_page, sidebar_status, game_data, profile, need_save_note, open_skill, SKILL_EMOJI, \
     SKILL_GROUPS
-from loadout_ui import cached_optimise
+from loadout_ui import cached_optimise, item_pic
+from common import icon
 
 setup_page("Loadouts", "🧰")
 gd, _ = game_data()
@@ -40,9 +41,11 @@ for n, sk in enumerate(skills, 1):
     owned = [s for s in res["slots"] if s["owned"]]
     gets = sorted([s for s in res["slots"] if s["get"] and not s["get"]["own"]], key=lambda s: -s["get"]["pct"])
     rows.append({
-        "Skill": f"{SKILL_EMOJI.get(sk, '')} {sk}", "For": res["action"],
+        "Icon": icon(sk, sk),
+        "Skill": sk, "For": res["action"],
         "Swap in what you own": ", ".join(f"{s['pretty']}: {s['owned']['name']}" for s in owned) or "-",
         "Gain": f"{gain:+.1%}" if owned else "-",
+        "Get": item_pic(gets[0]["get"]["item"]) if gets else None,
         "Best upgrade to get": f"{gets[0]['get']['name']} ({gets[0]['pretty']}, {gets[0]['get']['pct']:+.1%})"
         if gets else "-",
         "_gain": gain,
@@ -53,11 +56,13 @@ with_swaps = sum(1 for r in rows if r["Gain"] != "-")
 st.metric("Skills you can improve with items you own", f"{with_swaps} / {len(rows)}")
 df = pd.DataFrame(sorted(rows, key=lambda r: -r["_gain"])).drop(columns=["_gain"])
 event = st.dataframe(df, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                     column_config={"Swap in what you own": st.column_config.TextColumn(width="large"),
+                     column_config={"Icon": st.column_config.ImageColumn("", width="small"),
+                                    "Get": st.column_config.ImageColumn("", width="small"),
+                                    "Swap in what you own": st.column_config.TextColumn(width="large"),
                                     "Best upgrade to get": st.column_config.TextColumn(width="large")})
 picked = event.selection.rows if event and event.selection else []
 if picked:
-    name = df.iloc[picked[0]]["Skill"].split(" ", 1)[1]
+    name = df.iloc[picked[0]]["Skill"]
     open_skill(name)
 
 c1, c2 = st.columns([1, 3])
