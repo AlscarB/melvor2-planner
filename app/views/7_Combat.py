@@ -157,8 +157,8 @@ with tab_gear:
             session = c3.slider("Session length (hours)", 1, 24, 8, key="opt_session",
                                 help="How long you'll leave it running.")
         # Targets: your best few enemies with your current gear, or one you pick
-        open_rows = cb.enemy_table(cd, gd, prof, current, cd.weapon_stances(current["Weapon"])[0], None, (),
-                                   mods, xp_mods) if current.get("Weapon") else []
+        open_rows = cb.enemy_table(cd, gd, prof, current, cb.saved_stance(cd, prof, current["Weapon"]), None,
+                                   cb.saved_prayers(cd, prof), mods, xp_mods) if current.get("Weapon") else []
         open_rows = [r for r in open_rows if r["danger"] != "Too risky"]
         open_rows.sort(key=lambda r: -r["combat_xp_hr"])
         auto = [r["enemy"] for r in open_rows[:5]]
@@ -185,6 +185,7 @@ with tab_gear:
             srcs_now = item_sources()[0]
             obtainable = {i for i, v in srcs_now.items() if v} | set(gd.combat.get("ItemUpgrade") or {})
             best = cb.optimise(cd, prof, style, targets, goal=goal, session_hrs=float(session),
+                               prayers=cb.saved_prayers(cd, prof),
                                extra_mods=mods, xp_mods=xp_mods, train=train, pool=pool, obtainable=obtainable,
                                progress=lambda f, w: bar.progress(min(1.0, f), text=f"Trying {w}..."))
             bar.empty()
@@ -340,8 +341,11 @@ def setup_controls(where):
     c1, c2, c3 = st.columns(3)
     gear_label = "Optimised gear" if st.session_state.get("combat_setup") else "What you're wearing"
     c1.markdown(f"**Gear:** {gear_label}  \n{name_of(weapon)}")
+    # Starts on the optimiser's stance, else the one your save has for this weapon type
+    start = setup["stance"] if setup["stance"] in stances else cb.saved_stance(cd, prof, weapon)
     stance = c1.selectbox("Stance", stances, format_func=stance_name, key=f"stance_{tag}",
-                          index=stances.index(setup["stance"]) if setup["stance"] in stances else 0)
+                          index=stances.index(start) if start in stances else 0,
+                          help="Starts on the stance you picked in the game for this kind of weapon.")
     spell = None
     if cd.weapon_style(weapon) == "Magic":
         spells = cb.spells_for(cd, weapon, prof)
@@ -350,7 +354,8 @@ def setup_controls(where):
                                  index=spells.index(setup["spell"]) if setup["spell"] in spells else 0)
     ok, slots = cb.prayer_options(cd, prof)
     prayers = c3.multiselect("Prayers on", ok, format_func=lambda p: cb.display(cd.prayers[p]), key=f"pray_{tag}",
-                             max_selections=sum(slots.values()) or 1)
+                             max_selections=sum(slots.values()) or 1, default=list(cb.saved_prayers(cd, prof)),
+                             help="Starts on the prayers you have switched on in your save.")
     if st.session_state.get("combat_setup") and c1.button("Back to what I'm wearing", key=f"reset_{where}"):
         st.session_state.pop("combat_setup")
         st.rerun()
@@ -437,8 +442,10 @@ with tab_enemies:
                                                                        help="Damage you take per hour: HP you'd need "
                                                                             "to heal back with food."),
                              "Danger": st.column_config.TextColumn(
-                                 help="Safe: max hit under 30% of your HP and under 2x your HP an hour. "
-                                      "Needs food: under 60% and under 30x. Too risky: worse.")})
+                                 help="Safe: you barely take damage (max hit under 30% of your HP, under 2x "
+                                      "your HP an hour). Needs food: its biggest hit can't kill you through "
+                                      "auto-eat, and you have food. Too risky: one hit can take you from just "
+                                      "above your eating point to 0, or you have no food.")})
             split = {k: v for k, v in rows[0]["xp_hr"].items() if k != "Hitpoints"}
             tot = sum(split.values()) or 1
             st.caption("† = has an effect that isn't counted (e.g. a curse). 🎯 = your current Slayer task, so "

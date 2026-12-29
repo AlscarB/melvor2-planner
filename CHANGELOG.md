@@ -13,6 +13,14 @@ game version in the title (e.g. "Game data: 0.11.9-alpha.6") and the page
 links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
+## 2026-12-29
+### Improved: Your stance and prayers come from your save
+- The planner reads the prayers you have switched on and the stance you picked for each kind of weapon, instead of guessing your weapon's first stance and no prayers
+- The Combat page's stance and prayer boxes start on them (you can still change them), and the gear optimiser, Best enemies, drop times in the Database and Item finder, and the combat "How it works" pictures all use them
+
+### Fixed: "Too risky" ratings on fights you can do
+- Auto-eat is always on, so you can only die from one hit bigger than your HP at your eating point. The rating now checks exactly that (plus whether you have food), instead of flagging any fight where you'd eat a lot. Bog Bloomer and Mangrove Mantis are now "Needs food" on a save that farms them fine
+
 ## 2026-12-27
 ### Improved: Item pictures in loadouts
 - The Equipment Loadout panel on each skill page shows what's in each slot as its picture, with the game's empty-slot outline for empty ones

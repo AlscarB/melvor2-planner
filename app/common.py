@@ -685,15 +685,18 @@ def combat_setup(cd):
                                                 if v.get("item") in cd.items}
     if not loadout.get("Weapon"):
         return None, "Equip a weapon (or use the Combat page's optimiser) to see kill rates."
-    stance = (chosen or {}).get("stance") or cd.weapon_stances(loadout["Weapon"])[0]
+    # Your stance and prayers from the save (the stance you picked for this weapon type,
+    # the prayers you have switched on), unless the Combat page's optimiser picked a stance
+    stance = (chosen or {}).get("stance") or cb.saved_stance(cd, prof, loadout["Weapon"])
+    prayers = cb.saved_prayers(cd, prof)
     spell = (chosen or {}).get("spell")
     if spell is None and cd.weapon_style(loadout["Weapon"]) == "Magic":
         spells = cb.spells_for(cd, loadout["Weapon"], prof)
         spell = spells[0] if spells else None
     mods, xp_mods = cb.profile_mods(gd, prof, rank_overrides())
     where = "the gear you picked on the Combat page" if chosen else "what you're wearing"
-    return {"loadout": loadout, "stance": stance, "spell": spell, "mods": mods, "xp_mods": xp_mods,
-            "where": where}, None
+    return {"loadout": loadout, "stance": stance, "spell": spell, "prayers": prayers, "mods": mods,
+            "xp_mods": xp_mods, "where": where}, None
 
 
 def _combat_rows(cd):
@@ -703,10 +706,12 @@ def _combat_rows(cd):
     if not setup:
         return None, None, why
     gd, prof = game_data()[0], profile()
-    args = (setup["loadout"], setup["stance"], setup["spell"], (), setup["mods"], setup["xp_mods"])
+    args = (setup["loadout"], setup["stance"], setup["spell"], setup["prayers"], setup["mods"], setup["xp_mods"])
     enemies = cb.enemy_table(cd, gd, prof, *args, only_open=False)
     dungeons = cb.dungeon_table(cd, gd, prof, *args)
-    return enemies, dungeons, f"Enemy and dungeon rates use {setup['where']}, no prayers."
+    pray = (", ".join(cb.display(cd.prayers[p]) for p in setup["prayers"]) if setup["prayers"] else "no prayers")
+    return enemies, dungeons, (f"Enemy and dungeon rates use {setup['where']}, the "
+                               f"{cb.display(cd.stances[setup['stance']])} stance and {pray}.")
 
 
 def item_sources():

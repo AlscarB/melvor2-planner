@@ -131,8 +131,8 @@ def status(pin, ctx):
                 way = (f" · quickest: {top['name']} ({dbx_one_in(p)}): ~{_hrs(dt.hours(dt.avg_kills(p), kh))} "
                        f"on average, 9 in 10 players by {_hrs(dt.hours(dt.kills_for(p, 0.9), kh))}")
         elif not found:
-            # Only monsters the planner thinks are Too risky (it assumes your first stance and no prayers,
-            # so it can be cautious): still show the fastest one, with a warning
+            # Only monsters the planner thinks are Too risky (it can be cautious): still show the
+            # fastest one, with a warning
             risky = [s_ for s_ in ctx["sources"].get(i, []) if s_["kind"] == "enemy" and s_.get("danger") == "Too risky"
                      and not s_.get("needs") and s_.get("chance") and s_.get("cycle_ms")]
             if risky:

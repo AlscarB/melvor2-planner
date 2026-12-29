@@ -614,6 +614,98 @@ def parse_current_activity(modules) -> dict:
     return {}
 
 
+def parse_prayers(modules):
+    """Your prayers, from the Combat module's "Prayer" chunk
+    (Components/Prayers/PrayerComponent.cs and ActivePrayerSlot.cs WriteTo):
+      slot count, then per slot: slot id + a block holding
+        selected?  (bool) [+ prayer id]
+        activated? (bool) [+ state int32 + prayer id]
+      (state 0 Inactive / 1 Unbuffered / 2 Buffered: whether it's draining
+       right now. "Activated" means you switched it on.)
+      then the selected slot type, favourites, hidden prayers, two flags, and
+      the prayer loadouts: count, then loadout id + block(count, (slot, prayer)...).
+    Returns {"on": [prayer ids switched on], "selected": {slot: prayer},
+             "loadouts": {"Loadout1": [prayer ids]}}."""
+    reg = modules.get("Combat")
+    raw = _raw_chunk(reg, "Prayer") if reg else None
+    out = {"on": [], "selected": {}, "loadouts": {}}
+    if not raw:
+        return out
+    r = Reader(raw)
+    for _ in range(r.int32()):
+        slot = r.id()
+        blk = r.region()
+        if blk.bool():
+            out["selected"][slot] = blk.id()
+        if blk.bool():
+            blk.int32()                                   # state, see above
+            out["on"].append(blk.id())
+    if r.bool():                                          # selected slot type
+        r.id()
+    for _ in range(r.int32()):                            # favourite prayers
+        r.id()
+    for _ in range(r.int32()):                            # hidden prayers
+        r.id()
+    r.bool()                                              # show hidden
+    r.bool()                                              # hide locked
+    for _ in range(r.int32()):                            # prayer loadouts
+        lid = r.id()
+        blk = r.region()
+        prayers = []
+        for _ in range(blk.int32()):
+            blk.id()                                      # which prayer slot
+            prayers.append(blk.id())
+        out["loadouts"][lid] = prayers
+    return out
+
+
+def parse_stances(modules):
+    """The attack stance you last picked for each weapon type, and for each
+    combat loadout (Components/Characters/PlayerComponent.cs WriteTo):
+      count, (weapon type id, stance id)... then count, (loadout id, stance id)...
+    It sits after the player's other combat data, which has no fixed size, so
+    this looks for the two lists by shape: a count, that many id pairs, then a
+    second count whose pairs all start with "Loadout".
+    Returns {"by_weapon_type": {"Scimitar": "Slash", ...}, "by_loadout": {"Loadout1": "Offensive"}}."""
+    reg = modules.get("Combat")
+    out = {"by_weapon_type": {}, "by_loadout": {}}
+    if not reg:
+        return out
+    blob = bytes(reg.b[reg.i:reg.end])
+    tag = b"MelvorBase:"
+    for m in re.finditer(re.escape(tag), blob):
+        start = m.start() - 5                             # int32 count + length byte before the first id
+        if start < 0:
+            continue
+        try:
+            r = Reader(blob, start)
+            n = r.int32()
+            if not 1 <= n <= 60:
+                continue
+            types = {}
+            for _ in range(n):
+                a, b = r.string(), r.string()
+                if not (a.startswith("MelvorBase:") and b.startswith("MelvorBase:")):
+                    raise ValueError
+                types[a.split(":", 1)[1]] = b.split(":", 1)[1]
+            n2 = r.int32()
+            if not 0 <= n2 <= 20:
+                continue
+            loads = {}
+            for _ in range(n2):
+                a, b = r.string(), r.string()
+                if not a.startswith("MelvorBase:Loadout"):
+                    raise ValueError
+                loads[a.split(":", 1)[1]] = b.split(":", 1)[1]
+            if n2 == 0 and any(k.startswith("Loadout") for k in types):
+                continue                                  # that was the loadout list itself
+            out = {"by_weapon_type": types, "by_loadout": loads}
+            break
+        except Exception:  # noqa: BLE001 - not this spot, keep looking
+            continue
+    return out
+
+
 def parse_combat_food(modules):
     """The food equipped for combat (e.g. 'Lobster'), or None."""
     reg = modules.get("Combat")
@@ -667,6 +759,9 @@ def read_save_bytes(raw: bytes) -> dict:
     profile["activity"] = safe(lambda: parse_current_activity(modules), {})
     # Equipped combat food: the Combat module's "Food" chunk is a flag + the food's id
     profile["combat_food"] = safe(lambda: parse_combat_food(modules), None)
+    # Prayers switched on, and the stance picked for each weapon type
+    profile["prayers"] = safe(lambda: parse_prayers(modules), {"on": [], "selected": {}, "loadouts": {}})
+    profile["stances"] = safe(lambda: parse_stances(modules), {"by_weapon_type": {}, "by_loadout": {}})
 
     for name, reg in modules.items():
         # A module's parts are named chunks. Some modules end with an extra

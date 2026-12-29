@@ -603,23 +603,35 @@ def fight(cd, player, enemy, enemy_stances, spawn_ms=SPAWN_MS, xp_mods=None):
             "xp_hr": xp, "combat_xp_hr": sum(v for k, v in xp.items() if k != "Hitpoints"),
             "taken_hr": taken_hr, "enemy_max_hit": worst_max, "enemy_hit_chance": e_hit_avg,
             "player_max_hp": player.max_hp, "attacks_hr": attacks * kills_hr,
+            # the HP where auto-eat kicks in (CombatFoodStats.cs: 25% + Auto Eat Threshold, 0-100%)
+            "eat_at": round(min(1.0, max(0.0, 0.25 + total(player.mods, "FlatAutoEatThreshold", Situation())))
+                            * player.max_hp),
             # its attacks on you per hour (only while it's alive), for evade tasks
             "enemy_attacks_hr": kill_ms / enemy.interval * kills_hr if enemy.interval else 0,
             "unmodelled_effects": enemy_side["unmodelled"], "dot_hr": enemy_side["dot_per_turn"] / enemy.interval
             * kill_ms * kills_hr, "stun_share": stun_rate}
 
 
-def danger(result):
-    """Safe / Needs food / Too risky, from the enemy's max hit and how much
-    damage you take per hour (compared with your max HP).
-      Safe        max hit under 30% of your HP and under 2x your HP per hour
-      Needs food  max hit under 60% of your HP and under 30x your HP per hour
-      Too risky   anything worse (it can nearly one-shot you, or you'd eat
-                  a full bank of food every hour)"""
+def danger(result, has_food=True):
+    """Safe / Needs food / Too risky.
+    Auto-eat is always on (Components/CombatFood/FoodComponent.cs): any hit
+    that leaves you at or below your eating point (25% of max HP, more with
+    Auto Eat Threshold) makes you eat back up to full. So you can only die
+    from one hit (or one turn's hits) that takes you from just above that
+    point to 0: the enemy's biggest turn has to be MORE than your HP there.
+      Safe        you barely take damage (max hit under 30% of your HP and
+                  under 2x your HP an hour), so food hardly matters
+      Needs food  its biggest turn can't kill you through auto-eat, and you
+                  have food in your bank (see the food columns for how much)
+      Too risky   one turn can kill you before you get to eat, or you'd need
+                  food and have none"""
     hp = result["player_max_hp"]
     if result["enemy_max_hit"] < hp * 0.3 and result["taken_hr"] <= hp * 2:
         return "Safe"
-    if result["enemy_max_hit"] < hp * 0.6 and result["taken_hr"] <= hp * 30:
+    eat_at = result.get("eat_at")
+    if eat_at is None:                                   # old results without it: the old rule
+        eat_at = round(0.25 * hp)
+    if result["enemy_max_hit"] <= eat_at and has_food:
         return "Needs food"
     return "Too risky"
 
@@ -950,6 +962,28 @@ def prayer_options(cd, profile):
             t = strip(s["FitsType"])
             slots[t] = slots.get(t, 0) + 1
     return ok, slots
+
+
+def saved_stance(cd, profile, weapon):
+    """The stance you last picked in the game for this weapon's type (the save
+    keeps one per weapon type: Scimitar -> Slash, Bow -> Accurate...), or the
+    weapon's first stance when the save has none for it."""
+    stances = cd.weapon_stances(weapon) if weapon in cd.items else []
+    if not stances:
+        return None
+    wt = strip(weapon_of(cd.items[weapon]).get("Type"))
+    pick = ((profile or {}).get("stances") or {}).get("by_weapon_type", {}).get(wt)
+    return pick if pick in stances else stances[0]
+
+
+def saved_prayers(cd, profile):
+    """The prayers you have switched on in your save (that you've unlocked),
+    up to the number of prayer slots you have. () without a save."""
+    if not profile:
+        return ()
+    ok, slots = prayer_options(cd, profile)
+    on = [p for p in ((profile.get("prayers") or {}).get("on") or []) if p in ok and p in cd.prayers]
+    return tuple(on[:max(1, sum(slots.values()))])
 
 
 # =====================================================================
@@ -1312,7 +1346,7 @@ def enemy_table(cd, gd, profile, loadout, stance, spell=None, prayers=(), extra_
         items, coins, value = loot_per_kill(cd, gd, eid)
         specials = [strip(a["Attack"]) for a in e.get("Attacks") or []]
         rows.append({**r, "enemy": eid, "name": display(e), "area": display(cd.areas[area]),
-                     "hp": en.max_hp, "unlocked": unlocked, "danger": danger(r),
+                     "hp": en.max_hp, "unlocked": unlocked, "danger": danger(r, has_food),
                      "gp_hr": value * r["kills_hr"], "loot": items, "coins_per_kill": coins,
                      "specials": [display(cd.attacks.get(a)) or a for a in specials],
                      "has_passives": bool(e.get("Passives")), "darkness": dark,

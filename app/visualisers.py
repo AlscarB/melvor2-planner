@@ -849,13 +849,14 @@ def _my_fight(key):
         st.session_state["_viz_mods_key"] = ck
     mods, xp_mods = st.session_state["_viz_mods"]
     levels = cb.player_levels(prof)
-    stance = cd.weapon_stances(loadout["Weapon"])[0]
+    stance = cb.saved_stance(cd, prof, loadout["Weapon"])          # your stance for this weapon type
+    prayers = cb.saved_prayers(cd, prof)                             # prayers you have on
     spells = cb.spells_for(cd, loadout["Weapon"], prof) if cb.strip(cd.stances[stance]["CombatStyle"]) == "Magic" else []
     spell = spells[0] if spells else None
-    _, _, out = cb.evaluate(cd, levels, loadout, stance, spell, (), mods, xp_mods, [eid], gd)
+    _, _, out = cb.evaluate(cd, levels, loadout, stance, spell, prayers, mods, xp_mods, [eid], gd)
     r = out[0]
     dark = max((cd.areas[a].get("Darkness") or 0) for a in cd.enemy_areas.get(eid, [])) if cd.enemy_areas.get(eid) else 0
-    pl, _ = cb.build_player(cd, levels, loadout, stance, spell, (), mods, dark)
+    pl, _ = cb.build_player(cd, levels, loadout, stance, spell, prayers, mods, dark)
     en, _ = cb.build_enemy(cd, eid)
     return {"r": r, "pl": pl, "en": en, "eid": eid, "name": cb.display(cd.enemies[eid]) or eid, "cd": cd,
             "loadout": loadout, "spell": spell, "stance": stance, "mods": r["_mods"], "cb": cb, "prof": prof}
