@@ -13,6 +13,13 @@ game version in the title (e.g. "Game data: 0.11.9-alpha.6") and the page
 links it to Patch notes. Anything inside these arrows is ignored.
 -->
 
+## 2026-12-30
+### Improved: Enemy effects now counted in combat
+- Debuffs enemies put on you (Blinded, Exposed, Slowed, Mind Drain, Starblight and so on) and buffs they give themselves (Haste, Evasive, Guarded, Vanished...) change your kill speed and the damage you take for the share of the fight they're on
+- Effects that build up over a fight (Rage, Quicksand, Off Balance...), damage at the end of your turns, reflected damage and enemies healing from the damage they do are counted too
+- Effects that apply when an attack is used (not just when it hits) were being missed completely, damage over time and stuns included. About 50 enemies buff themselves this way
+- Click an enemy on the Combat page to see its effects and how much of a fight each one is on. Enemies marked † went from 36 to 1
+
 ## 2026-12-29
 ### Improved: Your stance and prayers come from your save
 - The planner reads the prayers you have switched on and the stance you picked for each kind of weapon, instead of guessing your weapon's first stance and no prayers

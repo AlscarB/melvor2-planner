@@ -477,7 +477,7 @@ def enemy_attacks(cd, player, enemy, enemy_stances, turns_per_fight=None):
     normal_share = max(0.0, 1 - sum(c for _, c in specials))
     tot_w = sum(w for _, w in enemy_stances) or 1
     out = {"per_turn": 0.0, "burst": 0, "hit_chance": 0.0, "dot_per_turn": 0.0,
-           "stun_ms_per_turn": 0.0, "unmodelled": set()}
+           "stun_ms_per_turn": 0.0, "self_stun_turns": 0.0, "effects": [], "unmodelled": set()}
     sit = Situation(style=player.style, stance=player.stance, element=player.element)
     for est, w in enemy_stances:
         share_st = w / tot_w
@@ -517,27 +517,39 @@ def enemy_attacks(cd, player, enemy, enemy_stances, turns_per_fight=None):
                 landed_hits += n * land
             out["per_turn"] += share_st * chance * turn_avg
             out["burst"] = max(out["burst"], int(turn_max))
-            # on-hit effects: damage over time and stuns
-            for eff in atk.get("OnHitEffects") or []:
-                etype = strip(eff["Effect"]["Type"])
-                edata = eff["Effect"].get("Data") or {}
-                p_eff = eff.get("Chance", 1.0) * landed_hits * share_st * chance
-                if eff.get("AppliesTo", "Target") != "Target":
-                    continue
-                if etype == "DamageOverTime":
-                    rec = cd.gd.combat.get("DamageOverTimeEffect", {}).get(strip(edata.get("Effect")), {})
-                    per = rec.get("DamagePerProc") or {}
-                    a, _ = _hit_damage(per.get("Formula") or {"Type": "MaxHit", "Data": {"Percent": 0}},
-                                       avg_norm, e_max, player.max_hp)
-                    dot = a * rec.get("ProcCount", 0)
-                    out["per_turn"] += p_eff * dot
-                    out["dot_per_turn"] += p_eff * dot
-                elif etype == "Stun":
-                    rec = cd.gd.combat.get("StunEffect", {}).get(strip(edata.get("Effect")), {})
-                    turns = rec.get("DefaultTurns", 1)
-                    out["stun_ms_per_turn"] += p_eff * turns * player.interval
-                else:
-                    out["unmodelled"].add(etype)
+            # Effects. Two lists (Attack data): PreHitEffects apply whenever the attack is
+            # used, OnHitEffects only for hits that land. AppliesTo "Target" = on you,
+            # "Self" = on the enemy itself.
+            used = share_st * chance                      # chance per enemy turn this attack is used
+            for lst in ("PreHitEffects", "OnHitEffects"):
+                for eff in atk.get(lst) or []:
+                    etype = strip(eff["Effect"]["Type"])
+                    edata = eff["Effect"].get("Data") or {}
+                    on = "you" if eff.get("AppliesTo", "Target") == "Target" else "it"
+                    p_eff = eff.get("Chance", 1.0) * used * (1.0 if lst == "PreHitEffects" else landed_hits)
+                    if on == "you" and etype == "DamageOverTime":
+                        rec = cd.gd.combat.get("DamageOverTimeEffect", {}).get(strip(edata.get("Effect")), {})
+                        per = rec.get("DamagePerProc") or {}
+                        a, _ = _hit_damage(per.get("Formula") or {"Type": "MaxHit", "Data": {"Percent": 0}},
+                                           avg_norm, e_max, player.max_hp)
+                        dot = a * rec.get("ProcCount", 0)
+                        out["per_turn"] += p_eff * dot
+                        out["dot_per_turn"] += p_eff * dot
+                    elif etype == "Stun":
+                        rec = cd.gd.combat.get("StunEffect", {}).get(strip(edata.get("Effect")), {})
+                        turns = rec.get("DefaultTurns", 1)
+                        if on == "you":
+                            out["stun_ms_per_turn"] += p_eff * turns * player.interval
+                        else:                             # it stuns itself (after a big attack)
+                            out["self_stun_turns"] += p_eff * turns
+                    elif etype in ("TurnCounting", "Stacking", "EndOfTurnDamage"):
+                        # worked out per fight in effect_adjustments()
+                        out["effects"].append({"type": etype, "id": strip(edata.get("Effect")), "on": on,
+                                               "q": p_eff, "pre": lst == "PreHitEffects",
+                                               "config": edata.get("Configuration") or {},
+                                               "avg_norm": avg_norm, "e_max": e_max})
+                    else:
+                        out["unmodelled"].add(etype)
     out["unmodelled"] = sorted(out["unmodelled"])
     return out
 
@@ -546,23 +558,230 @@ def enemy_attacks(cd, player, enemy, enemy_stances, turns_per_fight=None):
 # One fight: you vs an enemy
 # ---------------------------------------------------------------------
 
+# ---------------------------------------------------------------------
+# Effects that last a few turns, build up, or hurt at the end of a turn
+# ---------------------------------------------------------------------
+# How the game runs them (Components/CombatEffects/*.cs):
+#   TurnCounting  lasts N of the affected character's own turns. Applying it
+#                 again while it's running does nothing (no refresh, no stack).
+#                 Put on during its own turn (an enemy buffing itself), that
+#                 turn doesn't count.
+#   Stacking      each application adds stacks, up to a cap. Stacks never
+#                 wear off during a fight.
+#   EndOfTurnDamage  once on you, hurts you at the end of each of your turns
+#                 for the rest of the fight.
+#   Everything is cleared when the next enemy spawns.
+# The planner can't play out every fight, so it uses averages over one fight:
+#   uptime = share of the fight a turn-counting effect is on, from how often
+#            it's applied (q per enemy turn) and how long it lasts,
+#   stacks = average stack count over a fight as long as your kill time.
+
+HUGE_EVASION = 10_000          # "can't be hit" buffs (Vanished: +69,420 evasion)
+
+
+def _uptime(lasts_ms, wait_ms, fight_ms):
+    """Share of a fight an effect is on. On average it's on for lasts_ms, then
+    off for wait_ms until it's put on again (no refresh while it's on). In a
+    short fight it may only come on late, hence the fight_ms part."""
+    if lasts_ms <= 0 or wait_ms == float("inf"):
+        return 0.0
+    u = lasts_ms / (lasts_ms + wait_ms)
+    return u * fight_ms / (fight_ms + wait_ms) if fight_ms else u
+
+
+def _avg_stacks(stacks_per_ms, cap, fight_ms):
+    """Average stacks over a fight when they build up at a steady rate and never drop."""
+    if stacks_per_ms <= 0 or fight_ms <= 0:
+        return 0.0
+    full = stacks_per_ms * fight_ms
+    if full <= cap:
+        return full / 2
+    return cap - cap * cap / (2 * stacks_per_ms * fight_ms)
+
+
+def effect_adjustments(cd, player, enemy, effects, kill_ms):
+    """Turn the enemy's effects into changes for one average fight.
+    Returns (player', enemy', adj, counted, unmodelled):
+      player'/enemy'  copies with the changes in (bonus lists, attack speed,
+                      protection, power)
+      adj  {"dmg_factor": your damage x this (lost max hit),
+            "hit_factor": your hit chance x this ("can't be hit" turns),
+            "taken_per_fight": extra damage you take each fight (end-of-turn damage),
+            "reflect": share of your damage sent back at you}
+      counted  [{"name", "on", "kind", "amount"}] for the Combat page
+      unmodelled  effect parts that still aren't worked out"""
+    C = cd.gd.combat
+    merged = {}
+    for e in effects:                                    # the same effect from several attacks
+        k = (e["type"], e["id"], e["on"])
+        m = merged.setdefault(k, {**e, "q": 0.0})
+        m["q"] += e["q"]
+    p_mods, e_mods = list(player.mods), list(enemy.mods)
+    p_int, e_int = player.interval, enemy.interval
+    p_prot, e_prot, e_pow = player.protection, enemy.protection, enemy.power
+    p_int_pct = e_int_pct = p_prot_pct = e_prot_pct = 0.0
+    adj = {"dmg_factor": 1.0, "hit_factor": 1.0, "taken_per_fight": 0.0, "reflect": 0.0,
+           "lifesteal": 0.0, "stun_factor": 1.0}
+    e_arm, e_ward = enemy.armour, enemy.ward
+    counted, unmodelled = [], set()
+
+    def apply(on, stat, value, src, cstat=None):
+        """One stat change, already scaled by uptime or average stacks.
+        cstat = which combat stat a FlatCombatStatValue change is for."""
+        nonlocal p_int_pct, e_int_pct, p_prot_pct, e_prot_pct, p_prot, e_prot, e_pow, e_arm, e_ward
+        mods = p_mods if on == "you" else e_mods
+        rec = lambda name, v: mods.append({"stat": name, "type": "Character", "value": v, "ctx": {},
+                                           "source": src, "cond": None})
+        if stat == "PercentAttackInterval":
+            if on == "you":
+                p_int_pct += value
+            else:
+                e_int_pct += value
+        elif stat in ("PercentAccuracyRating", "PercentEvasionRating", "FlatEvasionRating", "PercentResistance"):
+            rec(stat, value)
+        elif stat == "MinHitBasedOnMaxHit" and on == "you":   # enemy hits are rolled from 1 here
+            rec(stat, value)
+        elif stat == "PercentMaxHit":
+            if on == "you":
+                # a turn with max hit cut by v does (1 + v) of the damage (never below 0)
+                adj["dmg_factor"] *= 1 + value
+            else:
+                rec(stat, value)
+        elif stat == "FlatProtectionRating":
+            if on == "you":
+                p_prot += value
+            else:
+                e_prot += value
+        elif stat == "PercentProtectionRating":
+            if on == "you":
+                p_prot_pct += value
+            else:
+                e_prot_pct += value
+        elif stat == "FlatPowerRating" and on == "it":
+            e_pow += value
+        elif stat == "PercentCombatStatValue" and on == "you":
+            p_prot_pct += value                          # mostly hits your protection
+        elif stat == "PercentAttackReflect" and on == "it":
+            adj["reflect"] += value
+        elif stat == "FlatCombatStatValue" and on == "it" and cstat == "Armour":
+            e_arm += value
+        elif stat == "FlatCombatStatValue" and on == "it" and cstat == "MaximumWard":
+            e_ward += value
+        elif stat == "FlatCombatStatValue" and on == "it" and cstat == "Lifesteal":
+            adj["lifesteal"] += value                    # heals a share of the damage it does to you
+        else:
+            return False
+        return True
+
+    for (etype, eid, on), e in merged.items():
+        q = min(0.95, e["q"])
+        if q <= 0:
+            continue
+        if etype == "TurnCounting":
+            rec = C.get("TurnCountingEffect", {}).get(eid) or {}
+            turns = (e["config"] or {}).get("Turns") or rec.get("DefaultTurns", 1)
+            if on == "you":                              # counts down on your turns
+                lasts = turns * p_int
+            else:                                        # its own turns; put on before the hit = one more
+                lasts = (turns + (1 if e["pre"] else 0)) * e_int
+            wait = e_int / q
+            u = _uptime(lasts, wait, kill_ms)
+            name = rec.get("DisplayName") or eid
+            done = True
+            for mm in rec.get("Modifiers") or []:
+                stype, stat, v = strip(mm["Stat"]["StatsType"]), mm["Stat"]["Name"], mm["Value"]
+                ctx = mm.get("LocalContext") or {}
+                if (stype == "CombatEffect" and stat == "AvoidanceChance" and on == "you"
+                        and strip(ctx.get("Effect")) == "Stun" and v >= 1):
+                    adj["stun_factor"] *= 1 - u          # can't be stunned while it's on
+                    continue
+                if stype == "CombatEffect":              # e.g. "more bleed damage"
+                    unmodelled.add(f"{name} ({stat})")
+                    done = False
+                    continue
+                if stat == "FlatEvasionRating" and v >= HUGE_EVASION and on == "it":
+                    adj["hit_factor"] *= 1 - u           # you can't hit it while it's on
+                    continue
+                if stat == "PercentMaxHit" and on == "you":
+                    v = max(-1.0, v)
+                    adj["dmg_factor"] *= 1 + u * v
+                    continue
+                if not apply(on, stat, u * v, name, strip(ctx.get("CombatStat"))):
+                    unmodelled.add(f"{name} ({stat})")
+                    done = False
+            counted.append({"name": name, "on": on, "kind": "turns", "amount": u, "full": done})
+        elif etype == "Stacking":
+            rec = C.get("StackingEffect", {}).get(eid) or {}
+            add = (e["config"] or {}).get("StacksToAdd") or rec.get("DefaultStacksToAdd", 1)
+            stacks = _avg_stacks(q * add / e_int, rec.get("MaxStacks", 1), kill_ms)
+            name = rec.get("DisplayName") or eid
+            done = True
+            for mm in rec.get("Modifiers") or []:
+                stype, stat, v = strip(mm["Stat"]["StatsType"]), mm["Stat"]["Name"], mm["Value"]
+                cs = strip((mm.get("LocalContext") or {}).get("CombatStat"))
+                if stype == "CombatEffect" or not apply(on, stat, stacks * v, name, cs):
+                    unmodelled.add(f"{name} ({stat})")
+                    done = False
+            counted.append({"name": name, "on": on, "kind": "stacks", "amount": stacks, "full": done})
+        elif etype == "EndOfTurnDamage":
+            rec = C.get("EndOfTurnDamageEffect", {}).get(eid) or {}
+            per = (rec.get("DamagePerTurn") or {}).get("Formula") or {"Type": "MaxHit", "Data": {"Percent": 0}}
+            dmg, _ = _hit_damage(per, e["avg_norm"], e["e_max"], player.max_hp)
+            first = e_int / q                            # when it lands, on average
+            your_turns = max(0.0, kill_ms - first) / p_int if p_int else 0
+            adj["taken_per_fight"] += dmg * your_turns
+            counted.append({"name": rec.get("DisplayName") or eid, "on": on, "kind": "damage",
+                            "amount": dmg * your_turns, "full": True})
+
+    p2 = Fighter(**{**player.__dict__, "mods": p_mods,
+                    "interval": max(250.0, p_int * (1 + p_int_pct)),
+                    "protection": max(1, p_prot * (1 + p_prot_pct))})
+    e2 = Fighter(**{**enemy.__dict__, "mods": e_mods,
+                    "interval": max(250.0, e_int * (1 + e_int_pct)),
+                    "protection": max(1, e_prot * (1 + e_prot_pct)), "power": e_pow,
+                    "armour": e_arm, "ward": e_ward})
+    return p2, e2, adj, counted, unmodelled
+
+
 def fight(cd, player, enemy, enemy_stances, spawn_ms=SPAWN_MS, xp_mods=None):
     """Everything about farming one enemy with this setup.
-    Returns kill time, kills/hr, XP/hr per skill, damage you take, etc."""
+    Returns kill time, kills/hr, XP/hr per skill, damage you take, etc.
+    Runs twice: once to get how long a fight lasts, then again with the
+    enemy's effects (debuffs on you, its buffs, stacks, end-of-turn damage)
+    worked out for a fight that long (effect_adjustments)."""
+    first = _fight_core(cd, player, enemy, enemy_stances, spawn_ms, xp_mods)
+    if not first["_effects"]:
+        first["effects_counted"] = []
+        return first
+    p2, e2, adj, counted, unmodelled = effect_adjustments(cd, player, enemy, first["_effects"],
+                                                          first["kill_s"] * 1000)
+    # Lifesteal: it heals a share of what it does to you, so it has that much more HP
+    taken_per_fight = first["taken_hr"] / first["kills_hr"] if first["kills_hr"] else 0
+    adj["extra_hp"] = adj["lifesteal"] * taken_per_fight
+    out = _fight_core(cd, p2, e2, enemy_stances, spawn_ms, xp_mods, adj)
+    out["effects_counted"] = counted
+    out["unmodelled_effects"] = sorted(set(out["unmodelled_effects"]) | unmodelled)
+    return out
+
+
+def _fight_core(cd, player, enemy, enemy_stances, spawn_ms=SPAWN_MS, xp_mods=None, adj=None):
+    """One pass of fight(). adj = changes from the enemy's effects (see effect_adjustments)."""
+    adj = {"dmg_factor": 1.0, "hit_factor": 1.0, "taken_per_fight": 0.0, "reflect": 0.0,
+           "stun_factor": 1.0, "extra_hp": 0.0, **(adj or {})}
     # ---- You hitting it
     acc = accuracy(cd, player, player.stance)
     eva = evasion(cd, enemy, player.stance)
     psit = Situation(style=player.style, stance=player.stance, element=player.element)
-    hit = hit_chance(acc, eva, total(player.mods, "FlatHitChance", psit))
+    hit = hit_chance(acc, eva, total(player.mods, "FlatHitChance", psit)) * adj["hit_factor"]
     mx = max_hit(cd, player, enemy.style, enemy.element)
     mn = min_hit(player, mx)
     res = resistance(cd, enemy, player.power)
-    mult = (1 + total(player.mods, "PercentDamageDealt", psit)) * (1 - res)
+    mult = (1 + total(player.mods, "PercentDamageDealt", psit)) * (1 - res) * adj["dmg_factor"]
     # Armour: removed for the rest of the fight once a hit beats it
     breaks = enemy.armour and avg_damage(mn, mx, mult) >= enemy.armour
     per_hit = avg_damage(mn, mx, mult, 0 if breaks else enemy.armour, player.crit_chance, player.crit_mult)
     # Ward: soaks a share of each hit; each hit knocks 1 point off it
-    hp = enemy.max_hp
+    hp = enemy.max_hp + adj["extra_hp"]               # + what it heals back (lifesteal)
     landed, dealt, k = 0.0, 0.0, 0
     while dealt < hp and k < 100_000:
         f = max(0.0, (enemy.ward - k) / enemy.ward) if enemy.ward else 0.0
@@ -583,11 +802,15 @@ def fight(cd, player, enemy, enemy_stances, spawn_ms=SPAWN_MS, xp_mods=None):
     enemy_side = enemy_attacks(cd, player, enemy, enemy_stances,
                                turns_per_fight=kill_ms / enemy.interval if enemy.interval else 1)
     # Stuns: you lose turns, so kills take longer (time lost per ms of fighting)
-    stun_rate = min(0.9, enemy_side["stun_ms_per_turn"] / enemy.interval)
+    stun_rate = min(0.9, enemy_side["stun_ms_per_turn"] * adj["stun_factor"] / enemy.interval)
     kill_ms = kill_ms / (1 - stun_rate)
     cycle_ms = kill_ms + spawn_ms
     kills_hr = 3_600_000 / cycle_ms if cycle_ms else 0
-    taken_hr = enemy_side["per_turn"] / enemy.interval * kill_ms * kills_hr     # only while it's alive
+    # It stunning itself (after some big attacks): those turns it doesn't attack
+    lost = enemy_side["self_stun_turns"] / (1 + enemy_side["self_stun_turns"])
+    taken_hr = enemy_side["per_turn"] * (1 - lost) / enemy.interval * kill_ms * kills_hr   # only while it's alive
+    # end-of-turn damage, and damage it reflects back (a share of what you deal: its HP)
+    taken_hr += (adj["taken_per_fight"] + adj["reflect"] * enemy.max_hp) * kills_hr
     worst_max = enemy_side["burst"]
     e_hit_avg = enemy_side["hit_chance"]
 
@@ -609,7 +832,7 @@ def fight(cd, player, enemy, enemy_stances, spawn_ms=SPAWN_MS, xp_mods=None):
             # its attacks on you per hour (only while it's alive), for evade tasks
             "enemy_attacks_hr": kill_ms / enemy.interval * kills_hr if enemy.interval else 0,
             "unmodelled_effects": enemy_side["unmodelled"], "dot_hr": enemy_side["dot_per_turn"] / enemy.interval
-            * kill_ms * kills_hr, "stun_share": stun_rate}
+            * kill_ms * kills_hr, "stun_share": stun_rate, "_effects": enemy_side["effects"]}
 
 
 def danger(result, has_food=True):

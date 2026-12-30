@@ -42,7 +42,7 @@ it's great.
 - Your save is read in memory for your session only, and never stored on or sent to the server. If you tick **Remember my save**, a copy stays in your own browser's storage until you load a newer one or press Forget.
 
 ### Not covered yet
-- Some enemies' special attacks and effects (marked † on the Combat page)
+- A few enemy effects (marked † on the Combat page, which says which). Effects that last a few turns or build up are counted as averages over a fight, so one unlucky fight can go worse
 - The cost of food eaten in combat (Money making shows damage taken per hour instead)
 - How many farming plots you've bought (set them on the Money making page)
 - Random Astrology and Firemaking events

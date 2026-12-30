@@ -26,8 +26,9 @@ page_title("Combat", art="Icons/Combat")
 unlock_link(st.session_state.get("combat_train") or "Defence", key="ul_link_combat")
 need_save_note()
 st.caption("Uses the game's own combat formulas (accuracy vs evasion, max hit, protection vs power, the "
-           "combat triangle, elements and darkness), including enemies' special attacks, damage over time "
-           "and stuns. A few rarer effects (like curses) aren't counted: those enemies are marked †.")
+           "combat triangle, elements and darkness), including enemies' special attacks, damage over time, "
+           "stuns, and effects that last a few turns or build up (debuffs on you, its own buffs), as "
+           "averages over a fight. Anything still not counted is marked †.")
 
 # "How it works" pictures for combat (app/visualisers.py)
 import visualisers as viz  # noqa: E402
@@ -513,8 +514,22 @@ with tab_enemies:
                 if r["stun_share"]:
                     note += f"; its stuns cost you {r['stun_share']:.0%} of your attacks"
                 st.info(note + ").")
+            # Its effects that last a few turns, build up, or hurt at the end of your turns
+            # (planner/combat.py effect_adjustments), as averages over one fight
+            if r.get("effects_counted"):
+                def eff_text(c):
+                    who = "on you" if c["on"] == "you" else "on itself"
+                    if c["kind"] == "turns":
+                        how = f"on {c['amount']:.0%} of the fight"
+                    elif c["kind"] == "stacks":
+                        how = f"{c['amount']:.1f} stacks on average"
+                    else:
+                        how = f"{c['amount']:,.0f} damage a fight"
+                    return f"**{c['name']}** {who}, {how}" + ("" if c["full"] else " (partly)")
+                st.markdown("Its effects, counted as averages over one fight: "
+                            + "; ".join(eff_text(c) for c in r["effects_counted"]) + ".")
             if r["unmodelled_effects"]:
-                st.warning(f"Not counted: {', '.join(r['unmodelled_effects'])} effects, so it may be a bit worse.")
+                st.warning(f"Not counted: {', '.join(r['unmodelled_effects'])}, so it may be a bit worse.")
             plan = cb.food_plan(cd, prof, r["taken_hr"], mods)
             if plan and r["taken_hr"] > 0:
                 last = f"{plan['lasts_hr']:.1f} hrs" if plan["lasts_hr"] else "-"
